@@ -21,7 +21,7 @@ cd claude-swarm && node install.js
 Một lệnh này cài swarm cho mọi phiên Claude Code trên máy (thư mục `~/.claude`; trên Windows là `%USERPROFILE%\.claude`).
 Trên macOS/Linux vẫn có thể chạy `./install.sh` (chỉ gọi lại `node install.js`).
 
-Cập nhật bản mới: `git pull && node install.js` (chạy lại an toàn, không nhân đôi hook).
+Cập nhật bản mới: tự động (xem "Tự cập nhật"), hoặc chạy tay `git pull && node install.js` (chạy lại an toàn, không nhân đôi hook).
 
 Chạy tự động không cần tương tác (ví dụ trong setup script của môi trường cloud): `node claude-swarm/install.js`.
 Nếu có lệnh `claude` trong PATH, installer tự cài plugin pane; lỗi ở bước này chỉ là cảnh báo. Bỏ qua bước này: `SWARM_SKIP_PLUGIN=1`.
@@ -80,6 +80,16 @@ không bao giờ phải xếp hàng. Công suất lấy từ roster (`slots` × 
   có timeout 1900 giây nên giá trị bị chặn ở tối đa 1850 giây.
 - `SWARM_QUEUE_POLL_MS` (mặc định 2000): bao lâu kiểm tra lại một lần.
 
+## Tự cập nhật
+
+Installer ghi lại thư mục repo đã chạy nó (`~/.claude/swarm/source.json`, kèm các tuỳ chọn đã dùng). Khi mở một session,
+swarm tự kéo bản mới (`git pull --ff-only`) tối đa mỗi 6 giờ, chạy ngầm, không làm chậm session; nếu có bản mới thì chạy
+lại `install.js` với đúng các tuỳ chọn cũ. Bản mới có hiệu lực từ các session mở **sau** lần cập nhật (hook và agent được
+nạp lúc session bắt đầu).
+- Tắt: đặt biến môi trường `SWARM_AUTO_UPDATE=0`.
+- Log: `~/.claude/swarm/update.log` (mỗi lần thử một dòng; lỗi chỉ được ghi log, không bao giờ làm hỏng session).
+- Không áp dụng cho cài đặt `--project` và khi cài với `--no-board`. Nếu repo có thay đổi cục bộ làm `git pull --ff-only` thất bại, lỗi được ghi vào log.
+
 ## Phiên cloud
 
 Mỗi phiên cloud (claude.ai/code trên web hoặc iPhone) chạy trong container mới. Để mọi phiên cloud đều có swarm, thêm
@@ -106,7 +116,7 @@ Script không bao giờ làm hỏng phiên: nếu không tải được repo, ph
 agents/        lead.md (phiên chính) + coder, coder-lite, researcher, reviewer, tester, ux
 skills/        engineering-standards (chuẩn code), handoff, remember
 CLAUDE.md      quy ước chung: thư mục thoughts/shared/, mục "## Repo guidelines"
-dashboard/     hook.js (ghi log hoạt động), lib.js, server.js + index.html (web), statusline.js
+dashboard/     hook.js (ghi log hoạt động), update.js (tự cập nhật), lib.js, server.js + index.html (web), statusline.js
 plugins/swarm-board/   mod pane cạnh khung chat (đọc ~/.claude/swarm/events.jsonl)
 .claude-plugin/marketplace.json   marketplace cục bộ để cài pane
 ```

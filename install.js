@@ -4,6 +4,7 @@
 //  - Lead as the default agent of the main session (auto-routing)
 //  - activity hook -> ~/.claude/swarm/events.jsonl
 //  - "swarm-board" pane beside the chat (Agents / Tasks), plus a web dashboard on localhost:7777
+//  - self-update: each session start pulls this checkout at most every 6 h and re-runs this installer (SWARM_AUTO_UPDATE=0: off)
 //
 //   node install.js                     user level (~/.claude): every project
 //   node install.js --project <repo>    one repo (<repo>/.claude); the log and the pane stay user level
@@ -114,11 +115,18 @@ try {
   die(`cannot write ${settingsPath}: ${e.message}`);
 }
 
+// 5) Remember where this checkout is, for the self-update (dashboard/update.js). Project installs are per repo: skip.
+if (!ROOT) {
+  const env = process.env.SWARM_SKIP_PLUGIN === undefined ? {} : { SWARM_SKIP_PLUGIN: process.env.SWARM_SKIP_PLUGIN };
+  fs.mkdirSync(SWARM, { recursive: true });
+  fs.writeFileSync(path.join(SWARM, 'source.json'), JSON.stringify({ dir: SRC, flags: argv, env }, null, 2) + '\n');
+}
+
 console.log(`Installed agents -> ${path.join(DEST, 'agents')}, skills -> ${path.join(DEST, 'skills')}, conventions -> ${MD}`);
 if (DEFAULT_LEAD) console.log(`Lead is the default agent (${settingsPath})`);
 if (REMINDER) console.log(`Lead reminder on every prompt (${settingsPath}; SWARM_LEAD_REMINDER=0 to mute)`);
 
-// 5) Pane plugin via the claude CLI (optional; failures are warnings)
+// 6) Pane plugin via the claude CLI (optional; failures are warnings)
 const onPath = (cmd) => {
   const exts = process.platform === 'win32' ? (process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';') : [''];
   return (process.env.PATH || '').split(path.delimiter).filter(Boolean)

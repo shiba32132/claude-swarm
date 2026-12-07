@@ -15,11 +15,11 @@ const user = () => { try { return os.userInfo().username; } catch { return 'you'
 
 function stateFile(sid) { return path.join(lib.STATE_DIR, `${sid}.json`); }
 
-function startServer() {
-  if (process.env.SWARM_DASH_AUTOSTART === '0') return;
+// Start a script of this app in the background: never delays the session, never prints.
+function startDetached(file) {
   try {
-    const child = spawn(process.execPath, [path.join(__dirname, 'server.js')], { detached: true, stdio: 'ignore', windowsHide: true });
-    child.unref(); // exits by itself if the port is already taken
+    const child = spawn(process.execPath, [path.join(__dirname, file)], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.unref();
   } catch { /* ignore */ }
 }
 
@@ -165,7 +165,8 @@ function handle(h) {
   const base = { sid, cwd: h.cwd };
   switch (h.hook_event_name) {
     case 'SessionStart':
-      startServer();
+      if (process.env.SWARM_DASH_AUTOSTART !== '0') startDetached('server.js'); // exits by itself if the port is taken
+      startDetached('update.js'); // self-update, at most once per 6 h
       break;
     case 'UserPromptSubmit': {
       const ts = Date.now();
