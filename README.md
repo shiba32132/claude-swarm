@@ -1,11 +1,11 @@
 # claude-swarm — Bộ agent kiểu Agent Swarm cho Claude Code
 
 Mỗi yêu cầu bạn gõ vào Claude Code đều đi qua **Lead**. Lead tự chọn agent phù hợp và giao việc
-(coder, researcher, reviewer, tester, ux), kiểm tra lại kết quả rồi báo cho bạn. Bạn không cần gọi skill hay
-nhắc tên agent. Toàn bộ chạy bằng engine Anthropic (Claude Opus 5.5).
+(coder, coder-lite, researcher, reviewer, tester, ux), kiểm tra lại kết quả rồi báo cho bạn. Bạn không cần gọi skill hay
+nhắc tên agent. Lead và các vai khó chạy Claude Opus 5.5; code đơn giản chạy Sonnet 5.5 (xem "Model & phân vai").
 
 Bên cạnh khung chat có pane **Swarm** với hai tab, tương tự dashboard agent-swarm:
-- **Agents**: Lead, Coder 1–3, Researcher, Reviewer 1–2, Tester, UX. Mỗi dòng có trạng thái (IDLE/BUSY), công suất (đang chạy / tối đa), model, số task, chi phí, lần cập nhật cuối và việc đang làm.
+- **Agents**: Lead, Coder 1–3 (Coder 1 = `coder`, Coder 2–3 = `coder-lite`), Researcher, Reviewer 1–2, Tester, UX. Mỗi dòng có trạng thái (IDLE/BUSY), công suất (đang chạy / tối đa), model, số task, chi phí, lần cập nhật cuối và việc đang làm.
 - **Tasks**: lịch sử task gồm mô tả, trạng thái, chi phí, model, agent, người yêu cầu, thời gian chạy. Bấm vào một task để xem brief Lead gửi và kết quả.
 
 ## Cài đặt (cần Node.js)
@@ -26,6 +26,9 @@ Tuỳ chọn khác:
 - Chỉ áp dụng cho một repo: `./install.sh --project /path/to/repo`. Phần log và pane vẫn cài ở mức user.
 - Không đặt Lead làm agent mặc định: `./install.sh --no-default-lead`. Khi đó bạn chạy Lead bằng `claude --agent lead`.
 - Không cài pane và log: `./install.sh --no-board`.
+- Mỗi lần bạn gửi prompt, mọi phiên (kể cả phiên cũ được resume, có từ trước khi cài swarm) đều được nhắc rằng nó là
+  Lead và phải giao việc cho worker. Tắt hẳn: `./install.sh --no-lead-reminder`; tắt tạm: đặt biến môi trường
+  `SWARM_LEAD_REMINDER=0`. `--no-default-lead` không tắt lời nhắc này.
 - Bản web của dashboard ở http://localhost:7777, tự khởi động cùng phiên. Có thể chạy tay bằng `node ~/.claude/swarm/app/server.js`.
 - Thanh trạng thái (tuỳ chọn): thêm vào `~/.claude/settings.json`:
   `"statusLine": {"type": "command", "command": "node ~/.claude/swarm/app/statusline.js"}`
@@ -36,8 +39,8 @@ Tuỳ chọn khác:
 |---|---|
 | Hỏi về code, "X hoạt động thế nào", so sánh thư viện | `researcher` |
 | Sửa lỗi chưa rõ nguyên nhân | `researcher` tìm nguyên nhân, `coder` sửa, `tester` kiểm chứng |
-| Mọi thay đổi code (kể cả 1 dòng) | `coder`, sau đó `reviewer`, rồi `tester` nếu hành vi thay đổi |
-| Tính năng lớn | `researcher`, viết plan, tối đa 3 `coder` song song trên các file tách biệt, 2 `reviewer` song song (standards + spec), `ux` nếu có UI, cuối cùng `tester` |
+| Mọi thay đổi code (kể cả 1 dòng) | `coder-lite` nếu đơn giản, `coder` nếu khó; sau đó `reviewer`, rồi `tester` nếu hành vi thay đổi |
+| Tính năng lớn | `researcher`, viết plan, tối đa 2 `coder-lite` (+ 1 `coder` cho phần khó) song song trên các file tách biệt, 2 `reviewer` song song (standards + spec), `ux` nếu có UI, cuối cùng `tester` |
 | "Review PR/diff" | 2 `reviewer` song song (+ `ux` nếu có UI) |
 | "Test thử / kiểm tra chạy được không" | `tester` |
 | Câu hỏi nhanh không cần đọc repo | Lead tự trả lời |
@@ -45,10 +48,43 @@ Tuỳ chọn khác:
 Lead không tự sửa code. Lead tự kiểm tra lại kết quả của worker, không merge khi CI chưa xanh hoặc chưa có người
 duyệt, và hỏi trước các thao tác không đảo ngược được.
 
+## Model & phân vai
+
+| Vai | Model | Dùng cho |
+|---|---|---|
+| Lead | Opus 5.5 | điều phối, định tuyến, kiểm tra kết quả |
+| Coder 1 (`coder`) | Opus 5.5 | code khó: đồng thời, bảo mật, migration dữ liệu, thay đổi xuyên nhiều phần, chưa rõ nguyên nhân, hiệu năng; nhận việc leo thang từ Coder 2/3 |
+| Coder 2, 3 (`coder-lite`) | Sonnet 5.5 | code đơn giản, spec rõ: một phân hệ, nguyên nhân đã biết, khoảng ≤ 100 dòng |
+| Researcher, Reviewer, Tester, UX | Opus 5.5 | nghiên cứu, review, kiểm chứng, UX |
+
+Quy tắc leo thang: Lead đếm số lần Tester FAIL theo từng lỗi (cùng kịch bản/nguyên nhân). Nếu việc của Coder 2/3 bị
+FAIL từ 3 lần trở lên cho cùng một lỗi, hoặc Coder 2/3 báo `blocked` vì việc quá khó, Lead chuyển việc sang Coder 1
+kèm toàn bộ lịch sử (brief, diff, báo cáo của Tester). Coder 1 có thêm 2 vòng sửa, sau đó Lead hỏi bạn.
+
+## Hàng đợi
+
+Số agent chạy cùng lúc của mỗi vai trò bị giới hạn trên toàn máy, tính chung mọi phiên Claude Code: Coder 1 (`coder`) = 1,
+Coder 2+3 (`coder-lite`) = 2, `reviewer` 4 (2 vị trí × 2), `researcher` 1, `tester` 1, `ux` 1. Lead không bị hàng đợi giới hạn (Lead chính là phiên đang chạy). Khi mọi agent của vai trò đó đều bận, task
+mới phải xếp hàng (theo thứ tự đến trước) cho tới khi có chỗ trống. Trong lúc chờ, lượt của Lead cũng dừng lại, còn
+dashboard và pane hiện task ở trạng thái `queued`. Các loại agent có sẵn ngoài roster (Explore, general-purpose, …)
+không bao giờ phải xếp hàng. Công suất lấy từ roster (`slots` × `capacity`).
+
+- `SWARM_QUEUE_MAX_WAIT_S` (mặc định 1800): chờ quá thời gian này thì task bị từ chối, kèm lý do. Hook PreToolUse
+  có timeout 1900 giây nên giá trị bị chặn ở tối đa 1850 giây.
+- `SWARM_QUEUE_POLL_MS` (mặc định 2000): bao lâu kiểm tra lại một lần.
+
+## Giới hạn
+
+- Phiên cloud (web) không có `~/.claude` nên không có hook và hàng đợi; chỉ có khối trong `CLAUDE.md` nếu được commit vào repo.
+- Hàng đợi chỉ có tác dụng trên từng máy, không chia sẻ giữa các máy.
+- Chưa thử trên Windows (`install.sh` cần bash, ví dụ Git Bash).
+- `--no-default-lead` không tắt lời nhắc Lead: lời nhắc vẫn chạy trừ khi dùng `--no-lead-reminder`. Lời nhắc không áp dụng cho
+  phiên khởi động bằng `--agent` khác `lead`.
+
 ## Cấu trúc
 
 ```
-agents/        lead.md (phiên chính) + coder, researcher, reviewer, tester, ux
+agents/        lead.md (phiên chính) + coder, coder-lite, researcher, reviewer, tester, ux
 skills/        engineering-standards (chuẩn code), handoff, remember
 CLAUDE.md      quy ước chung: thư mục thoughts/shared/, mục "## Repo guidelines"
 dashboard/     hook.js (ghi log hoạt động), lib.js, server.js + index.html (web), statusline.js
