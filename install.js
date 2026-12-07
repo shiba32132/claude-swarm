@@ -130,16 +130,21 @@ const claude = (...args) => {
 };
 if (BOARD) {
   const market = path.join(SWARM, 'marketplace');
-  if (process.env.SWARM_SKIP_PLUGIN !== '1' && onPath('claude')) {
+  const skip = process.env.SWARM_SKIP_PLUGIN === '1';
+  let paneOk = skip;
+  if (skip) console.log('Pane plugin: skipped (SWARM_SKIP_PLUGIN=1)');
+  else if (onPath('claude')) {
     const q = process.platform === 'win32' ? `"${market}"` : market; // shell:true on Windows needs quoting
     claude('plugin', 'marketplace', 'add', q) || claude('plugin', 'marketplace', 'update', 'claude-swarm');
     if (claude('plugin', 'install', 'swarm-board@claude-swarm', '--scope', 'user') || claude('plugin', 'update', 'swarm-board@claude-swarm')) {
       console.log('Pane plugin installed: swarm-board@claude-swarm');
-    } else {
-      console.log(`Pane plugin: run  /plugin marketplace add ${market}  then  /plugin install swarm-board@claude-swarm`);
+      paneOk = true;
     }
   }
+  if (!paneOk) {
+    console.log(`Pane plugin not installed automatically. In Claude Code, run:\n  /plugin marketplace add ${fwd(market)}\n  /plugin install swarm-board@claude-swarm\nthen restart Claude Code.`);
+  }
   console.log(`Activity log -> ${path.join(SWARM, 'events.jsonl')}`);
-  console.log('Pane: restart Claude Code; it opens beside the chat (or type /swarm-board)');
+  if (paneOk) console.log('Pane: restart Claude Code; it opens beside the chat (or type /swarm-board)');
   console.log(`Web dashboard: http://localhost:7777  (starts with each session; or: node "${fwd(path.join(APP, 'server.js'))}")`);
 }

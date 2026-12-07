@@ -117,3 +117,15 @@ test('install.sh wrapper forwards flags to install.js', { skip: process.platform
   assert.deepEqual(Object.keys(s.hooks), ['UserPromptSubmit']);
   assert.ok(!fs.existsSync(path.join(home, '.claude', 'swarm', 'app', 'hook.js')));
 });
+
+test('install.js prints manual /plugin steps when claude is not on PATH', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-inst-'));
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-bin-')); // only node, so no real `claude` can be found
+  fs.symlinkSync(process.execPath, path.join(bin, path.basename(process.execPath)));
+  const env = { ...process.env, HOME: home, USERPROFILE: home, PATH: bin };
+  delete env.SWARM_SKIP_PLUGIN;
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'install.js')], { env, encoding: 'utf8' });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes('/plugin install swarm-board@claude-swarm'), r.stdout);
+  assert.ok(!r.stdout.includes('it opens beside the chat'), r.stdout);
+});

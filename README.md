@@ -25,6 +25,7 @@ Cập nhật bản mới: `git pull && node install.js` (chạy lại an toàn, 
 
 Chạy tự động không cần tương tác (ví dụ trong setup script của môi trường cloud): `node claude-swarm/install.js`.
 Nếu có lệnh `claude` trong PATH, installer tự cài plugin pane; lỗi ở bước này chỉ là cảnh báo. Bỏ qua bước này: `SWARM_SKIP_PLUGIN=1`.
+Nếu `/swarm-board` không có, chạy hai lệnh `/plugin` mà installer in ra trong Claude Code (đường dẫn `~/.claude/swarm/marketplace`).
 
 Sau đó **mở lại Claude Code**. Pane Swarm tự mở cạnh khung chat; nếu đóng, gõ `/swarm-board` để mở lại.
 
