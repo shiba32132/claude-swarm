@@ -8,26 +8,32 @@ Bên cạnh khung chat có pane **Swarm** với hai tab, tương tự dashboard 
 - **Agents**: Lead, Coder 1–3 (Coder 1 = `coder`, Coder 2–3 = `coder-lite`), Researcher, Reviewer 1–2, Tester, UX. Mỗi dòng có trạng thái (IDLE/BUSY), công suất (đang chạy / tối đa), model, số task, chi phí, lần cập nhật cuối và việc đang làm.
 - **Tasks**: lịch sử task gồm mô tả, trạng thái, chi phí, model, agent, người yêu cầu, thời gian chạy. Bấm vào một task để xem brief Lead gửi và kết quả.
 
-## Cài đặt (cần Node.js)
+## Cài đặt (cần Node.js ≥ 18; Windows, macOS, Linux)
 
 ```bash
 git clone https://github.com/shiba32132/claude-swarm.git
 ```
 
 ```bash
-cd claude-swarm && ./install.sh
+cd claude-swarm && node install.js
 ```
 
-Cập nhật bản mới: `git pull && ./install.sh` (chạy lại an toàn, không nhân đôi hook).
+Một lệnh này cài swarm cho mọi phiên Claude Code trên máy (thư mục `~/.claude`; trên Windows là `%USERPROFILE%\.claude`).
+Trên macOS/Linux vẫn có thể chạy `./install.sh` (chỉ gọi lại `node install.js`).
+
+Cập nhật bản mới: `git pull && node install.js` (chạy lại an toàn, không nhân đôi hook).
+
+Chạy tự động không cần tương tác (ví dụ trong setup script của môi trường cloud): `node claude-swarm/install.js`.
+Nếu có lệnh `claude` trong PATH, installer tự cài plugin pane; lỗi ở bước này chỉ là cảnh báo. Bỏ qua bước này: `SWARM_SKIP_PLUGIN=1`.
 
 Sau đó **mở lại Claude Code**. Pane Swarm tự mở cạnh khung chat; nếu đóng, gõ `/swarm-board` để mở lại.
 
 Tuỳ chọn khác:
-- Chỉ áp dụng cho một repo: `./install.sh --project /path/to/repo`. Phần log và pane vẫn cài ở mức user.
-- Không đặt Lead làm agent mặc định: `./install.sh --no-default-lead`. Khi đó bạn chạy Lead bằng `claude --agent lead`.
-- Không cài pane và log: `./install.sh --no-board`.
+- Chỉ áp dụng cho một repo: `node install.js --project /path/to/repo`. Phần log và pane vẫn cài ở mức user.
+- Không đặt Lead làm agent mặc định: `node install.js --no-default-lead`. Khi đó bạn chạy Lead bằng `claude --agent lead`.
+- Không cài pane và log: `node install.js --no-board`.
 - Mỗi lần bạn gửi prompt, mọi phiên (kể cả phiên cũ được resume, có từ trước khi cài swarm) đều được nhắc rằng nó là
-  Lead và phải giao việc cho worker. Tắt hẳn: `./install.sh --no-lead-reminder`; tắt tạm: đặt biến môi trường
+  Lead và phải giao việc cho worker. Tắt hẳn: `node install.js --no-lead-reminder`; tắt tạm: đặt biến môi trường
   `SWARM_LEAD_REMINDER=0`. `--no-default-lead` không tắt lời nhắc này.
 - Bản web của dashboard ở http://localhost:7777, tự khởi động cùng phiên. Có thể chạy tay bằng `node ~/.claude/swarm/app/server.js`.
 - Thanh trạng thái (tuỳ chọn): thêm vào `~/.claude/settings.json`:
@@ -77,7 +83,7 @@ không bao giờ phải xếp hàng. Công suất lấy từ roster (`slots` × 
 
 - Phiên cloud (web) không có `~/.claude` nên không có hook và hàng đợi; chỉ có khối trong `CLAUDE.md` nếu được commit vào repo.
 - Hàng đợi chỉ có tác dụng trên từng máy, không chia sẻ giữa các máy.
-- Chưa thử trên Windows (`install.sh` cần bash, ví dụ Git Bash).
+- Windows: `node install.js` không cần bash, nhưng chưa được thử trên máy Windows thật.
 - `--no-default-lead` không tắt lời nhắc Lead: lời nhắc vẫn chạy trừ khi dùng `--no-lead-reminder`. Lời nhắc không áp dụng cho
   phiên khởi động bằng `--agent` khác `lead`.
 

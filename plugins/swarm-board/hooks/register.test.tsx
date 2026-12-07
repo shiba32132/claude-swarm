@@ -1,15 +1,18 @@
 import { expect, test } from 'claude-code/testing'
+import expected from './__fixtures__/parity.expected.js'
+import parityLog from './__fixtures__/parity.jsonl.js'
+import { build } from './register'
 
 const NOW = 1_800_000_000_000
 const LOG = [
-  { ts: NOW - 60_000, ev: 'lead_start', sid: 's1', cwd: '/w/demo', type: 'lead', prompt: 'Add multiply to calc.js', user: 'shiba' },
+  { ts: NOW - 60_000, ev: 'lead_start', sid: 's1', cwd: '/w/demo', type: 'lead', prompt: 'Add multiply to calc.js', user: 'you' },
   { ts: NOW - 55_000, ev: 'dispatch', sid: 's1', type: 'coder', desc: 'Add multiply', brief: 'Goal: add multiply' },
   { ts: NOW - 54_000, ev: 'agent_start', sid: 's1', cwd: '/w/demo', aid: 'a1', type: 'coder' },
   { ts: NOW - 30_000, ev: 'agent_stop', sid: 's1', aid: 'a1', type: 'coder', last: 'Status: completed', cost: 0.21, model: 'claude-opus-5-5' },
-  { ts: NOW - 29_000, ev: 'dispatch', sid: 's1', tuid: 'tu1', type: 'coder', desc: 'Second slice' },
-  { ts: NOW - 28_000, ev: 'agent_start', sid: 's1', cwd: '/w/demo', aid: 'a2', type: 'coder' },
-  { ts: NOW - 27_000, ev: 'dispatch', sid: 's1', type: 'coder', desc: 'Third slice' },
-  { ts: NOW - 26_000, ev: 'agent_start', sid: 's1', cwd: '/w/demo', aid: 'a3', type: 'coder' },
+  { ts: NOW - 29_000, ev: 'dispatch', sid: 's1', tuid: 'tu1', type: 'coder-lite', desc: 'Second slice' },
+  { ts: NOW - 28_000, ev: 'agent_start', sid: 's1', cwd: '/w/demo', aid: 'a2', type: 'coder-lite' },
+  { ts: NOW - 27_000, ev: 'dispatch', sid: 's1', type: 'coder-lite', desc: 'Third slice' },
+  { ts: NOW - 26_000, ev: 'agent_start', sid: 's1', cwd: '/w/demo', aid: 'a3', type: 'coder-lite' },
 ].map(e => JSON.stringify(e)).join('\n') + '\n'
 
 const pane = (surface: 'terminal' | 'desktop') => ({
@@ -44,15 +47,15 @@ test('agents and tasks come from the event log, on terminal and desktop', async 
   }
 })
 
-const engine = (on: any) => {
+const engine = (on: any, log = LOG) => {
   on('command.register', () => ({ value: { command: 'swarm-board' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
   on('clock.now', () => ({ value: NOW }))
   on('clock.every', () => ({ value: undefined }))
   on('env.get', (_: unknown, e: any) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
-  on('fs.stat', () => ({ value: { size: LOG.length, mtimeMs: 1, kind: 'file', isLink: false } }))
-  on('fs.read', () => ({ value: LOG }))
+  on('fs.stat', () => ({ value: { size: log.length, mtimeMs: 1, kind: 'file', isLink: false } }))
+  on('fs.read', () => ({ value: log }))
   // Stands for the engine's own drawing of a row the mod passes on.
   on('ui.render', ($: any, e: any) => {
     const { Text } = $.ui.resolve(e)
@@ -70,8 +73,8 @@ test('the Agent row names the swarm agent; other rows are untouched', async ($, 
   await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
 
   for (const surface of ['terminal', 'desktop'] as const) {
-    let ui = await $.ui.mount(toolUse(surface, 'Agent', 'tu1', { subagent_type: 'coder', description: 'Second slice' }))
-    expect((await ui.find({ type: 'Text', text: /Coder/ }))?.text).toBe('Coder 1')
+    let ui = await $.ui.mount(toolUse(surface, 'Agent', 'tu1', { subagent_type: 'coder-lite', description: 'Second slice' }))
+    expect((await ui.find({ type: 'Text', text: /Coder/ }))?.text).toBe('Coder 2')
     expect((await ui.find({ type: 'Text', text: /engine/ }))?.text).toBe('engine ToolUse')
     await ui.unmount()
 
@@ -96,9 +99,100 @@ test('the band above the prompt lists running swarm agents', async ($, on) => {
       props: { hasSurvey: false, isCollapsed: false, isWorking: true, maxRows: 10, bodyColumns: 100,
         scroll: { offset: 0, bodyRows: 10 }, view: {} },
     } as const)
-    expect((await ui.find({ type: 'Text', text: /Second slice/ }))?.text).toBe('● Coder 1 · Second slice · 28s')
-    expect((await ui.find({ type: 'Text', text: /Third slice/ }))?.text).toBe('● Coder 2 · Third slice · 26s')
+    expect((await ui.find({ type: 'Text', text: /Second slice/ }))?.text).toBe('● Coder 2 · Second slice · 28s')
+    expect((await ui.find({ type: 'Text', text: /Third slice/ }))?.text).toBe('● Coder 3 · Third slice · 26s')
     expect(await ui.find({ type: 'Text', text: /Add multiply/ })).toBeFalsy()
     await ui.unmount()
   }
+})
+
+// Every coder busy, so 'Fourth slice' waits; 'Wait then run' waited 10s and got Coder 1;
+// two reviewers share Reviewer 1 (capacity 2); the tester's second call gave up.
+// 'Orphan wait' outlived the 1800s max wait with no outcome (its hook died); the user denied
+// 'Denied research', so the later researcher start pairs with 'Real research' instead.
+const QLOG = [
+  { ts: NOW - 1_900_000, ev: 'queued', sid: 's0', cwd: '/w/demo', tuid: 'to', type: 'coder', desc: 'Orphan wait', bg: false, busy: 3, cap: 3, pid: 4242 },
+  { ts: NOW - 80_000, ev: 'dispatch', sid: 's1', tuid: 'tdenied', type: 'researcher', desc: 'Denied research' },
+  { ts: NOW - 60_000, ev: 'lead_start', sid: 's1', cwd: '/w/demo', type: 'lead', prompt: 'Big job', user: 'you' },
+  { ts: NOW - 59_000, ev: 'dispatch', sid: 's1', tuid: 'tc0', type: 'coder', desc: 'First slice' },
+  { ts: NOW - 59_000, ev: 'agent_start', sid: 's1', cwd: '/w/demo', aid: 'c0', type: 'coder' },
+  { ts: NOW - 50_000, ev: 'queued', sid: 's1', cwd: '/w/demo', tuid: 'tw', type: 'coder', desc: 'Wait then run', brief: 'b', bg: false, busy: 3, cap: 3 },
+  { ts: NOW - 41_000, ev: 'agent_stop', sid: 's1', aid: 'c0', type: 'coder', last: 'Status: completed' },
+  { ts: NOW - 40_000, ev: 'dispatch', sid: 's1', cwd: '/w/demo', tuid: 'tw', type: 'coder', desc: 'Wait then run', brief: 'b', bg: false },
+  { ts: NOW - 40_000, ev: 'agent_start', sid: 's1', cwd: '/w/demo', aid: 'aw', type: 'coder' },
+  { ts: NOW - 39_000, ev: 'dispatch', sid: 's1', tuid: 'tr1', type: 'reviewer', desc: 'Review A' },
+  { ts: NOW - 39_000, ev: 'agent_start', sid: 's1', cwd: '/w/demo', aid: 'r1', type: 'reviewer' },
+  { ts: NOW - 38_000, ev: 'dispatch', sid: 's1', tuid: 'tr2', type: 'reviewer', desc: 'Review B' },
+  { ts: NOW - 38_000, ev: 'agent_start', sid: 's1', cwd: '/w/demo', aid: 'r2', type: 'reviewer' },
+  { ts: NOW - 35_000, ev: 'dispatch', sid: 's1', tuid: 'tc2', type: 'coder', desc: 'Slice two' },
+  { ts: NOW - 35_000, ev: 'agent_start', sid: 's1', cwd: '/w/demo', aid: 'c2', type: 'coder' },
+  { ts: NOW - 34_000, ev: 'dispatch', sid: 's1', tuid: 'tc3', type: 'coder', desc: 'Slice three' },
+  { ts: NOW - 34_000, ev: 'agent_start', sid: 's1', cwd: '/w/demo', aid: 'c3', type: 'coder' },
+  { ts: NOW - 30_000, ev: 'dispatch', sid: 's1', tuid: 'tt', type: 'tester', desc: 'Test it' },
+  { ts: NOW - 30_000, ev: 'agent_start', sid: 's1', cwd: '/w/demo', aid: 't1', type: 'tester' },
+  { ts: NOW - 25_000, ev: 'queued', sid: 's1', cwd: '/w/demo', tuid: 'tz', type: 'tester', desc: 'Test again', bg: false, busy: 1, cap: 1 },
+  { ts: NOW - 20_000, ev: 'queued', sid: 's1', cwd: '/w/demo', tuid: 'tq', type: 'coder', desc: 'Fourth slice', bg: false, busy: 3, cap: 3 },
+  { ts: NOW - 10_000, ev: 'dispatch', sid: 's1', tuid: 'tres', type: 'researcher', desc: 'Real research' },
+  { ts: NOW - 10_000, ev: 'agent_start', sid: 's1', cwd: '/w/demo', aid: 'rs', type: 'researcher' },
+  { ts: NOW - 5_000, ev: 'queue_timeout', sid: 's1', tuid: 'tz', type: 'tester', waitedMs: 20_000 },
+].map(e => JSON.stringify(e)).join('\n') + '\n'
+
+test('queued tasks show in the pane, the band and the Agent row', async ($, on) => {
+  engine(on, QLOG)
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount(pane(surface))
+    expect((await ui.find({ type: 'Text', text: /queued/ }))?.text).toContain('· 1 queued')
+    expect((await ui.find({ type: 'Text', text: /waiting/ }))?.text).toBe(' +1 waiting')
+    await ui.press({ key: 'tab-tasks' })
+    expect((await ui.find({ type: 'Text', text: /QUEUED/ }))?.text).toBe('◌ QUEUED')
+    expect((await ui.find({ type: 'Text', text: /Fourth slice/ }))?.text).toBe('Fourth slice')
+    expect((await ui.find({ type: 'Text', text: /FAILED/ }))?.text).toBe('● FAILED')
+    expect((await ui.find({ type: 'Text', text: /INTERRUPTED/ }))?.text).toBe('● INTERRUPTED')
+    expect((await ui.find({ type: 'Text', text: /Real research/ }))?.text).toBe('Real research')
+    expect(await ui.find({ type: 'Text', text: /Denied research/ })).toBeFalsy()
+    await ui.press({ key: 'task-aw' })
+    expect((await ui.find({ type: 'Text', text: /Waited/ }))?.text).toBe('Waited 10s for a free slot')
+    await ui.press({ key: 'back' })
+    await ui.press({ key: 'task-q:tq' })
+    expect((await ui.find({ type: 'Text', text: /Waiting for a free/ }))?.text).toBe('Waiting for a free Coder agent… (20s)')
+    await ui.press({ key: 'back' })
+    await ui.press({ key: 'tab-agents' })
+    await ui.unmount()
+
+    const band = await $.ui.mount({
+      plugin: 'swarm-board', component: 'AbovePrompt', surface,
+      props: { hasSurvey: false, isCollapsed: false, isWorking: true, maxRows: 10, bodyColumns: 100,
+        scroll: { offset: 0, bodyRows: 10 }, view: {} },
+    } as const)
+    expect((await band.find({ type: 'Text', text: /Fourth slice/ }))?.text).toBe('◌ Waiting for a Coder · Fourth slice · 20s')
+    expect(await band.find({ type: 'Text', text: /Test again|Orphan wait/ })).toBeFalsy()
+    await band.unmount()
+
+    let row = await $.ui.mount(toolUse(surface, 'Agent', 'tq', { subagent_type: 'coder', description: 'Fourth slice' }))
+    expect((await row.find({ type: 'Text', text: /Queued/ }))?.text).toBe('◌ Queued · waiting for a Coder')
+    await row.unmount()
+
+    row = await $.ui.mount(toolUse(surface, 'Agent', 'tw', { subagent_type: 'coder', description: 'Wait then run' }))
+    expect((await row.find({ type: 'Text', text: /Coder/ }))?.text).toBe('Coder 1')
+    expect(await row.find({ type: 'Text', text: /Queued/ })).toBeFalsy()
+    await row.unmount()
+
+    for (const id of ['tr1', 'tr2']) {
+      row = await $.ui.mount(toolUse(surface, 'Agent', id, { subagent_type: 'reviewer', description: 'r' }))
+      expect((await row.find({ type: 'Text', text: /Reviewer/ }))?.text).toBe('Reviewer 1')
+      await row.unmount()
+    }
+  }
+})
+
+// Parity with dashboard/lib.js buildState: same fixture, same tasks in the same order.
+// (JS copies of the dashboard's fixtures; dashboard/test/fixture-copy.test.js keeps them in step.)
+test('build() replays the shared fixture like dashboard/lib.js', async () => {
+  const events = parityLog.split('\n').filter(Boolean).map(l => JSON.parse(l))
+  const { tasks } = build(events, expected.now)
+  expect(tasks.map(t => ({ id: t.id, status: t.status, agent: t.agent, waitedMs: t.waitedMs ?? null }))).toEqual(expected.tasks)
+  // every interrupted task is closed
+  expect(tasks.filter(t => t.status === 'interrupted' && t.end == null)).toEqual([])
 })

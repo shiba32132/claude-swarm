@@ -1,0 +1,146 @@
+'use strict';
+// In-process tests of dashboard/lib.js replay logic (queueState, buildState, readEvents).
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+process.env.SWARM_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-lib-')); // before require: no roster.json
+delete process.env.SWARM_QUEUE_MAX_WAIT_S;
+const lib = require('../lib');
+
+const FIX = path.join(__dirname, 'fixtures');
+const R = lib.DEFAULT_ROSTER;
+// a pid that is certainly not alive: a child that has already exited
+const deadPid = () => spawnSync(process.execPath, ['-e', '0']).pid;
+
+test('parity fixture: buildState(events, now) matches parity.expected.json', () => {
+  const expected = JSON.parse(fs.readFileSync(path.join(FIX, 'parity.expected.json'), 'utf8'));
+  const events = lib.parseEvents(fs.readFileSync(path.join(FIX, 'parity.jsonl'), 'utf8'));
+  const s = lib.buildState(events, expected.now, R);
+  assert.deepEqual(s.tasks.map((t) => ({ id: t.id, status: t.status, agent: t.agent, waitedMs: t.waitedMs ?? null })), expected.tasks);
+  const byName = Object.fromEntries(s.agents.map((a) => [a.name, a]));
+  assert.deepEqual(['Coder 1', 'Coder 2', 'Coder 3'].map((n) => [byName[n].type, byName[n].active, byName[n].queued]),
+    [['coder', 1, 1], ['coder-lite', 1, 0], ['coder-lite', 1, 0]]);
+  assert.ok(s.agents.every((a) => !('roleCapacity' in a)));
+});
+
+test('queueState: resumed sid counts entities created after its last session_end', () => {
+  const ev = [
+    { ts: 1, ev: 'agent_start', sid: 'old', aid: 'a', type: 'tester' },
+    { ts: 2, ev: 'session_end', sid: 'old' },
+    { ts: 3, ev: 'agent_start', sid: 'old', aid: 'b', type: 'tester' },
+    { ts: 4, ev: 'dispatch', sid: 'old', tuid: 'd', type: 'tester' },
+  ];
+  assert.equal(lib.queueState('tester', ev, 10).busy, 2); // b + the fresh reservation d; a ended
+  ev.push({ ts: 5, ev: 'session_end', sid: 'old' });
+  assert.equal(lib.queueState('tester', ev, 10).busy, 0);
+});
+
+test('queueState/buildState: a dead Claude Code process (cpid) frees its slots', () => {
+  const dead = deadPid();
+  const now = Date.now();
+  const ev = [
+    { ts: now - 9000, ev: 'lead_start', sid: 'x', cpid: dead, prompt: 'p' },
+    { ts: now - 8000, ev: 'agent_start', sid: 'x', aid: 'a', type: 'tester', cpid: dead },
+    { ts: now - 7000, ev: 'dispatch', sid: 'x', tuid: 'd', type: 'ux', cpid: dead },
+    { ts: now - 6000, ev: 'queued', sid: 'x', tuid: 'q', type: 'ux', cpid: dead },
+    { ts: now - 5000, ev: 'agent_start', sid: 'y', aid: 'live', type: 'tester', cpid: process.pid },
+  ];
+  assert.equal(lib.queueState('tester', ev, now).busy, 1);
+  const ux = lib.queueState('ux', ev, now);
+  assert.equal(ux.busy, 0); assert.equal(ux.waiting.length, 0);
+  const s = lib.buildState(ev, now, R);
+  const st = Object.fromEntries(s.tasks.map((t) => [t.id, [t.status, t.end]]));
+  assert.deepEqual(st, { [`x:${now - 9000}`]: ['interrupted', now - 6000], a: ['interrupted', now - 6000],
+    'q:q': ['interrupted', now - 6000], live: ['running', null] });
+});
+
+test('Esc on a waiting call: a later lead_start/lead_stop of the same sid ends the waiter', () => {
+  const now = Date.now();
+  for (const next of ['lead_start', 'lead_stop']) {
+    const ev = [
+      { ts: now - 3000, ev: 'lead_start', sid: 's', prompt: 'p' },
+      { ts: now - 2000, ev: 'queued', sid: 's', tuid: 'w', type: 'ux', pid: process.pid },
+      { ts: now - 1500, ev: 'queued', sid: 'other', tuid: 'w2', type: 'ux', pid: process.pid },
+    ];
+    assert.equal(lib.queueState('ux', ev, now).waiting.length, 2);
+    ev.push({ ts: now - 1000, ev: next, sid: 's' });
+    assert.deepEqual(lib.queueState('ux', ev, now).waiting.map((q) => q.tuid), ['w2'], next);
+    const t = lib.buildState(ev, now, R).tasks.find((x) => x.id === 'q:w');
+    assert.equal(t.status, 'interrupted'); assert.equal(t.end, now - 1000);
+  }
+});
+
+test('interrupted tasks always get an end time', () => {
+  const now = Date.now();
+  const ev = [
+    { ts: now - 3000e3, ev: 'queued', sid: 's', tuid: 'old', type: 'ux' }, // outlived the max wait
+    { ts: now - 10e3, ev: 'queued', sid: 's', tuid: 'deadhook', type: 'ux', pid: deadPid() },
+    { ts: now - 5e3, ev: 'lead_start', sid: 'z', prompt: 'a' },
+    { ts: now - 4e3, ev: 'lead_start', sid: 'z', prompt: 'b' },
+  ];
+  const s = lib.buildState(ev, now, R);
+  for (const t of s.tasks.filter((x) => x.status === 'interrupted')) assert.equal(typeof t.end, 'number', t.id);
+  assert.equal(s.tasks.filter((x) => x.status === 'interrupted').length, 3);
+});
+
+test('duplicate queued with a seen tuid is ignored', () => {
+  const now = Date.now();
+  const ev = [
+    { ts: now - 2000, ev: 'queued', sid: 's', tuid: 'w', type: 'ux', desc: 'first' },
+    { ts: now - 1000, ev: 'queued', sid: 's', tuid: 'w', type: 'ux', desc: 'dup' },
+  ];
+  const q = lib.queueState('ux', ev, now).waiting;
+  assert.equal(q.length, 1); assert.equal(q[0].desc, 'first');
+  const tasks = lib.buildState(ev, now, R).tasks;
+  assert.equal(tasks.length, 1); assert.equal(tasks[0].desc, 'first'); assert.equal(tasks[0].start, now - 2000);
+});
+
+test('maxWaitMs is capped below the 1900s hook timeout', () => {
+  try {
+    process.env.SWARM_QUEUE_MAX_WAIT_S = '99999';
+    assert.equal(lib.maxWaitMs(), 1850e3);
+    process.env.SWARM_QUEUE_MAX_WAIT_S = '60';
+    assert.equal(lib.maxWaitMs(), 60e3);
+    process.env.SWARM_QUEUE_MAX_WAIT_S = 'nonsense';
+    assert.equal(lib.maxWaitMs(), 1800e3);
+  } finally { delete process.env.SWARM_QUEUE_MAX_WAIT_S; }
+});
+
+test('readEvents(maxBytes) reads only the tail, starting at the first full line', () => {
+  const lines = Array.from({ length: 50 }, (_, i) => JSON.stringify({ ts: i, ev: 'x', type: 'claude-swarm:coder', pad: 'p'.repeat(100) }));
+  fs.writeFileSync(lib.EVENTS, lines.join('\n') + '\n');
+  assert.equal(lib.readEvents().length, 50);
+  const tail = lib.readEvents(1000);
+  assert.ok(tail.length > 0 && tail.length < 10);
+  assert.equal(tail[tail.length - 1].ts, 49);
+  assert.equal(tail[0].ts, 50 - tail.length, 'no torn first line, contiguous');
+  assert.equal(tail[0].type, 'coder');
+});
+
+test('events without a tuid are ignored by the queue (as in the pane)', () => {
+  const now = Date.now();
+  const ev = [
+    { ts: now - 3000, ev: 'queued', sid: 's', type: 'ux' },
+    { ts: now - 2000, ev: 'queue_timeout', sid: 's', type: 'ux' },
+    { ts: now - 1000, ev: 'queued', sid: 's', tuid: 'w', type: 'ux' },
+  ];
+  assert.deepEqual(lib.queueState('ux', ev, now).waiting.map((q) => q.tuid), ['w']);
+  assert.deepEqual(lib.buildState(ev, now, R).tasks.map((t) => [t.id, t.status]), [['q:w', 'queued']]);
+});
+
+test('buildState takes liveness and max wait as injected inputs', () => {
+  const now = 1e12;
+  const ev = [
+    { ts: now - 120e3, ev: 'queued', sid: 's', tuid: 'w', type: 'ux', cpid: 42 },
+    { ts: now - 100e3, ev: 'lead_start', sid: 'other', cpid: 42 },
+  ];
+  const run = (opts) => lib.buildState(ev, now, R, opts).tasks.find((t) => t.id === 'q:w');
+  assert.equal(run({ alive: () => true, maxWaitMs: 1800e3 }).status, 'queued');
+  assert.deepEqual([run({ alive: () => true, maxWaitMs: 30e3 })].map((t) => [t.status, t.end]), [['interrupted', now - 120e3 + 90e3]]);
+  // died: end = the newest event its Claude Code process (cpid 42) wrote
+  assert.deepEqual([run({ alive: (p) => p !== 42, maxWaitMs: 1800e3 })].map((t) => [t.status, t.end]), [['interrupted', now - 100e3]]);
+});

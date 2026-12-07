@@ -12,20 +12,24 @@ const POLL_MS = 2000
 const MAX_READ = 3 * 1024 * 1024 // newest 3 MiB of the log is plenty for the board
 const PAGE = 15
 const STALE_MS = 6 * 3600e3
+const RESERVE_MS = 60e3 // a granted dispatch holds a slot this long while waiting for its agent_start
+const DEFAULT_MAX_WAIT_S = 1800 // SWARM_QUEUE_MAX_WAIT_S default, as in dashboard/lib.js
 
 const snapshot = atom({ plugin: 'swarm-board', key: 'snapshot' } as const,
   { agents: [], tasks: [], at: 0, source: '' } as Snapshot, { shape: 'snapshot-1' })
 const view = atom({ plugin: 'swarm-board', key: 'view' } as const,
   { tab: 'agents', filter: '', page: 0, open: null } as View, { shape: 'view-1' })
 
-type Roster = { type: string; slots: string[]; capacity: number; icon: string }
+// Same roster as dashboard/lib.js DEFAULT_ROSTER (the pane uses its own icons).
+type Roster = { type: string; slots: string[]; capacity: number; icon: string; color: string }
 const ROSTER: Roster[] = [
-  { type: 'lead', slots: ['Lead'], capacity: 3, icon: '♛' },
-  { type: 'coder', slots: ['Coder 1', 'Coder 2', 'Coder 3'], capacity: 1, icon: '⌨' },
-  { type: 'researcher', slots: ['Researcher'], capacity: 1, icon: '⌕' },
-  { type: 'reviewer', slots: ['Reviewer 1', 'Reviewer 2'], capacity: 2, icon: '✓' },
-  { type: 'tester', slots: ['Tester'], capacity: 1, icon: '➚' },
-  { type: 'ux', slots: ['UX'], capacity: 1, icon: '◎' },
+  { type: 'lead', slots: ['Lead'], capacity: 3, icon: '♛', color: '#f59e0b' },
+  { type: 'coder', slots: ['Coder 1'], capacity: 1, icon: '⌨', color: '#6366f1' }, // Opus
+  { type: 'coder-lite', slots: ['Coder 2', 'Coder 3'], capacity: 1, icon: '⌨', color: '#4f46e5' }, // Sonnet
+  { type: 'researcher', slots: ['Researcher'], capacity: 1, icon: '⌕', color: '#a855f7' },
+  { type: 'reviewer', slots: ['Reviewer 1', 'Reviewer 2'], capacity: 2, icon: '✓', color: '#14b8a6' },
+  { type: 'tester', slots: ['Tester'], capacity: 1, icon: '➚', color: '#818cf8' },
+  { type: 'ux', slots: ['UX'], capacity: 1, icon: '◎', color: '#10b981' },
 ]
 
 const MODEL_NAMES: Record<string, string> = {
@@ -50,11 +54,13 @@ const ago = (ts: number | null, now: number) => {
 }
 const STATUS_COLOR: Record<string, string> = {
   idle: 'success', completed: 'success', busy: 'warning', running: 'warning',
-  failed: 'error', lost: 'error', blocked: 'suggestion', interrupted: 'suggestion',
+  failed: 'error', lost: 'error', blocked: 'suggestion', interrupted: 'suggestion', queued: 'suggestion',
 }
+const statusIcon = (s: string) => (s === 'queued' ? '◌' : '●')
 const AGENT_TOOLS = new Set(['Agent', 'Task'])
 const capitalize = (s: string) => (s ? s[0]!.toUpperCase() + s.slice(1) : s)
 const firstLine = (s: string): string => (s || '').split('\n')[0] ?? ''
+const typeLabel = (t: string) => (t === 'ux' ? 'UX' : capitalize(t))
 
 type Ev = Record<string, any>
 
@@ -65,47 +71,80 @@ function workerStatus(last?: string): string {
   return 'completed'
 }
 
+// Pair an agent_start with its dispatch (FIFO per sid|type). Dispatches the user denied never get an
+// agent_start; skip such heads (older than RESERVE_MS) when a newer dispatch is waiting behind them.
+function takeDispatch(q: Ev[] | undefined, ts: number): Ev | undefined {
+  if (!q) return undefined
+  while (q.length > 1 && ts - q[0]!.ts > RESERVE_MS) q.shift()
+  return q.shift()
+}
+
 // Same replay as dashboard/lib.js buildState, kept in step with it.
-function build(events: Ev[], now: number): { agents: SwarmAgent[]; tasks: SwarmTask[] } {
+export function build(events: Ev[], now: number, maxWaitMs = DEFAULT_MAX_WAIT_S * 1000): { agents: SwarmAgent[]; tasks: SwarmTask[] } {
   const tasks: SwarmTask[] = []
   const byAid = new Map<string, SwarmTask>()
   const leadOpen = new Map<string, SwarmTask>()
   const queue = new Map<string, Ev[]>()
-  const holder = new Map<string, string>()
   const lastSeen = new Map<string, number>()
   const lastModel = new Map<string, string>()
   const sidOf = new Map<SwarmTask, string>()
-  const slotFor = (type: string, aid: string) => {
-    const slots = ROSTER.find(r => r.type === type)?.slots ?? [type]
-    for (const s of slots) {
-      const t = byAid.get(holder.get(s) ?? '')
-      if (!t || t.status !== 'running') { holder.set(s, aid); return s }
-    }
-    return slots[0] ?? type
+  const waiting = new Map<string, SwarmTask>() // tuid -> queued task
+  const waited = new Map<Ev, number>() // dispatch -> ms it spent queued
+  // First slot of the role with a free seat (running < capacity); all full: the least loaded one.
+  const slotFor = (type: string) => {
+    const r = ROSTER.find(x => x.type === type)
+    const slots = r?.slots ?? [type]
+    const cap = r?.capacity ?? 1
+    const runningOn = (s: string) => tasks.filter(t => t.agent === s && t.status === 'running').length
+    return slots.find(s => runningOn(s) < cap) ?? slots.reduce((a, b) => (runningOn(b) < runningOn(a) ? b : a))
+  }
+  // A new turn of a sid cannot start while its PreToolUse still blocks: that waiter was cancelled (Esc).
+  const cancelWaiters = (e: Ev) => {
+    for (const t of tasks) if (t.status === 'queued' && sidOf.get(t) === e.sid) { t.status = 'interrupted'; t.end = e.ts }
   }
   for (const e of events) {
+    if (e.type) e.type = String(e.type).split(':').pop() // plugin prefix off, as lib.baseType
     if (e.ev === 'lead_start') {
+      cancelWaiters(e)
       const prev = leadOpen.get(e.sid)
       if (prev && prev.status === 'running') { prev.status = 'interrupted'; prev.end = e.ts }
       const t: SwarmTask = { id: `${e.sid}:${e.ts}`, type: 'lead', agent: 'Lead', desc: e.prompt ?? '', status: 'running',
         start: e.ts, end: null, cost: null, model: null, requestedBy: e.user || 'you', cwd: e.cwd ?? '' }
       leadOpen.set(e.sid, t); sidOf.set(t, e.sid); tasks.push(t); lastSeen.set('Lead', e.ts)
     } else if (e.ev === 'lead_stop') {
+      cancelWaiters(e)
       const t = leadOpen.get(e.sid)
       if (t && t.status === 'running') {
         Object.assign(t, { status: 'completed', end: e.ts, cost: e.cost ?? null, model: e.model ?? null, result: e.last, tokens: e.tokens })
         if (e.model) lastModel.set('lead', e.model)
       }
       lastSeen.set('Lead', e.ts)
+    } else if (e.ev === 'queued') {
+      if (!e.tuid || waiting.has(e.tuid)) continue
+      const t: SwarmTask = { id: `q:${e.tuid}`, type: e.type, agent: '', desc: e.desc ?? e.type, brief: e.brief, status: 'queued',
+        start: e.ts, end: null, cost: null, model: null, requestedBy: 'Lead', cwd: e.cwd ?? '', tuid: e.tuid }
+      waiting.set(e.tuid, t); sidOf.set(t, e.sid); tasks.push(t)
+    } else if (e.ev === 'queue_timeout') {
+      const t = e.tuid ? waiting.get(e.tuid) : undefined
+      if (t && t.status === 'queued') {
+        Object.assign(t, { status: 'failed', end: e.ts, waitedMs: e.waitedMs ?? e.ts - t.start, result: `Gave up waiting for a free ${e.type ?? t.type} agent` })
+        waiting.delete(e.tuid)
+      }
     } else if (e.ev === 'dispatch') {
+      const q = e.tuid ? waiting.get(e.tuid) : undefined
+      if (q && q.status === 'queued') {
+        waited.set(e, e.ts - q.start)
+        tasks.splice(tasks.indexOf(q), 1); waiting.delete(e.tuid)
+      }
       const k = `${e.sid}|${e.type}`
       queue.set(k, [...(queue.get(k) ?? []), e])
     } else if (e.ev === 'agent_start') {
-      const d = queue.get(`${e.sid}|${e.type}`)?.shift()
+      const d = takeDispatch(queue.get(`${e.sid}|${e.type}`), e.ts)
       const t: SwarmTask = { id: e.aid, type: e.type, agent: '', desc: d?.desc ?? e.type, brief: d?.brief, status: 'running',
         start: e.ts, end: null, cost: null, model: null, requestedBy: 'Lead', cwd: e.cwd ?? '' }
       if (d?.tuid) t.tuid = d.tuid
-      t.agent = slotFor(e.type, e.aid)
+      if (d && waited.has(d)) t.waitedMs = waited.get(d)
+      t.agent = slotFor(e.type)
       byAid.set(e.aid, t); sidOf.set(t, e.sid); tasks.push(t); lastSeen.set(t.agent, e.ts)
     } else if (e.ev === 'agent_stop') {
       const t = byAid.get(e.aid)
@@ -115,24 +154,32 @@ function build(events: Ev[], now: number): { agents: SwarmAgent[]; tasks: SwarmT
         lastSeen.set(t.agent, e.ts)
       }
     } else if (e.ev === 'session_end') {
-      for (const t of tasks) if (t.status === 'running' && sidOf.get(t) === e.sid) { t.status = 'interrupted'; t.end = e.ts }
+      for (const t of tasks) {
+        if ((t.status === 'running' || t.status === 'queued') && sidOf.get(t) === e.sid) { t.status = 'interrupted'; t.end = e.ts }
+      }
     }
   }
   for (const t of tasks) if (t.status === 'running' && now - t.start > STALE_MS) t.status = 'lost'
+  // A waiter that outlived the max wait without a dispatch or queue_timeout (its hook died).
+  for (const t of tasks) {
+    if (t.status === 'queued' && now - t.start > maxWaitMs + RESERVE_MS) { t.status = 'interrupted'; t.end = t.start + maxWaitMs + RESERVE_MS }
+  }
   const agent = (name: string, type: string, icon: string, capacity: number): SwarmAgent => {
     const mine = tasks.filter(t => t.agent === name)
     const running = mine.filter(t => t.status === 'running')
-    return { name, type, icon, capacity, status: running.length ? 'busy' : 'idle', active: running.length,
+    const queued = tasks.filter(t => t.type === type && t.status === 'queued').length
+    return { name, type, icon, capacity, status: running.length ? 'busy' : 'idle', active: running.length, queued,
       current: running.map(t => firstLine(t.desc)), model: lastModel.get(type) ?? null, tasks: mine.length,
       cost: mine.reduce((a, t) => a + (t.cost ?? 0), 0), lastUpdated: lastSeen.get(name) ?? null }
   }
   const agents = ROSTER.flatMap(r => r.slots.map(s => agent(s, r.type, r.icon, r.capacity)))
-  for (const t of tasks) if (!agents.some(a => a.name === t.agent)) agents.push(agent(t.agent, t.type, '•', 1))
+  for (const t of tasks) if (t.agent && !agents.some(a => a.name === t.agent)) agents.push(agent(t.agent, t.type, '•', 1))
   tasks.sort((a, b) => b.start - a.start)
   return { agents, tasks }
 }
 
 let logPath = ''
+let maxWaitMs = 0
 let seenSize = -1
 let seenMtime = 0
 
@@ -144,6 +191,8 @@ async function refresh($: EngineInterface) {
       const home = (await $.env.get('SWARM_HOME')) ??
         `${(await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE')) ?? ''}/.claude/swarm`
       logPath = `${home}/events.jsonl`
+      const w = Number((await $.env.get('SWARM_QUEUE_MAX_WAIT_S')) || DEFAULT_MAX_WAIT_S)
+      maxWaitMs = (Number.isFinite(w) && w > 0 ? w : DEFAULT_MAX_WAIT_S) * 1000
     }
     let text = ''
     try {
@@ -169,7 +218,7 @@ async function refresh($: EngineInterface) {
         events.push(e)
       } catch { /* torn line */ }
     }
-    const { agents, tasks } = build(events, now)
+    const { agents, tasks } = build(events, now, maxWaitMs)
     await update($, snapshot, () => ({ agents, tasks, at: now, source: logPath }))
   } catch (err) {
     await update($, snapshot, s => ({ ...s, error: String(err) }))
@@ -204,13 +253,15 @@ export const register: Register = on => {
     const today = snap.tasks.filter(t => t.start >= day.getTime())
     const busy = snap.agents.filter(a => a.status === 'busy').length
     const running = snap.tasks.filter(t => t.status === 'running').length
+    const queued = snap.tasks.filter(t => t.status === 'queued').length
+    const capW = wide ? 18 : 11
 
     const Cell = (p: { w: number | 'grow'; children: any; color?: string; dim?: boolean; bold?: boolean; right?: boolean }) => (
       <Box width={p.w === 'grow' ? undefined : p.w} flexGrow={p.w === 'grow' ? 1 : 0} flexShrink={p.w === 'grow' ? 1 : 0} paddingRight={1} justifyContent={p.right ? 'flex-end' : 'flex-start'}>
         <Text wrap="truncate-end" color={p.color} dimColor={p.dim} bold={p.bold} tabular>{p.children}</Text>
       </Box>
     )
-    const Badge = ({ s }: { s: string }) => <Text color={STATUS_COLOR[s] ?? 'inactive'} bold>● {s.toUpperCase()}</Text>
+    const Badge = ({ s }: { s: string }) => <Text color={STATUS_COLOR[s] ?? 'inactive'} bold>{statusIcon(s)} {s.toUpperCase()}</Text>
 
     const tabs = (
       <Box flexDirection="row" gap={1} marginBottom={1}>
@@ -219,7 +270,7 @@ export const register: Register = on => {
         <Button key="tab-tasks" hotkey="t" variant={v.tab === 'tasks' ? 'primary' : undefined}
           onPress={() => setView({ tab: 'tasks', open: null })}>Tasks ({snap.tasks.length})</Button>
         {v.filter ? <Button key="clear" onPress={() => setView({ filter: '', page: 0 })}>✕ {v.filter}</Button> : null}
-        <Text dimColor>  {busy}/{snap.agents.length} busy · {running} running · today {today.length} tasks · {money(today.reduce((a, t) => a + (t.cost ?? 0), 0))}</Text>
+        <Text dimColor>  {busy}/{snap.agents.length} busy · {running} running{queued ? ` · ${queued} queued` : ''} · today {today.length} tasks · {money(today.reduce((a, t) => a + (t.cost ?? 0), 0))}</Text>
       </Box>
     )
 
@@ -232,7 +283,7 @@ export const register: Register = on => {
         <Box flexDirection="column">
           {tabs}
           <Box flexDirection="row">
-            <Cell w={16} dim bold>NAME</Cell><Cell w={9} dim bold>STATUS</Cell><Cell w={9} dim bold>CAPACITY</Cell>
+            <Cell w={16} dim bold>NAME</Cell><Cell w={9} dim bold>STATUS</Cell><Cell w={capW} dim bold>CAPACITY</Cell>
             <Cell w={18} dim bold>MODEL</Cell>{wide ? <Cell w={7} dim bold right>TASKS</Cell> : null}
             {wide ? <Cell w={10} dim bold right>COST</Cell> : null}<Cell w={11} dim bold>UPDATED</Cell>
             {wide ? <Cell w="grow" dim bold>CURRENT</Cell> : null}
@@ -242,7 +293,10 @@ export const register: Register = on => {
               <Box flexDirection="row">
                 <Cell w={16} bold>{a.icon} {a.name}</Cell>
                 <Cell w={9} color={STATUS_COLOR[a.status]}>● {a.status.toUpperCase()}</Cell>
-                <Cell w={9}>{a.active} / {a.capacity}</Cell>
+                <Box width={capW} flexShrink={0} paddingRight={1} flexDirection="row">
+                  <Text tabular>{a.active} / {a.capacity}</Text>
+                  {a.queued ? <Text dimColor wrap="truncate-end"> +{a.queued}{wide ? ' waiting' : ''}</Text> : null}
+                </Box>
                 <Cell w={18}>{modelName(a.model)}</Cell>
                 {wide ? <Cell w={7} right>{String(a.tasks)}</Cell> : null}
                 {wide ? <Cell w={10} right>{money(a.cost)}</Cell> : null}
@@ -263,7 +317,9 @@ export const register: Register = on => {
           {tabs}
           <Button key="back" onPress={() => setView({ open: null })}>‹ Back</Button>
           <Text bold wrap="wrap">{open.desc}</Text>
-          <Text><Badge s={open.status} />  {open.agent} ({open.type}) · requested by {open.requestedBy}</Text>
+          <Text><Badge s={open.status} />  {open.agent || '—'} ({open.type}) · requested by {open.requestedBy}</Text>
+          {open.status === 'queued' ? <Text color="suggestion">Waiting for a free {typeLabel(open.type)} agent… ({dur(now - open.start)})</Text> : null}
+          {open.waitedMs != null ? <Text dimColor>Waited {dur(open.waitedMs)} for a free slot</Text> : null}
           <Text dimColor>{modelName(open.model)} · {money(open.cost)} · {dur((open.end ?? now) - open.start)} · {new Date(open.start).toLocaleString()}</Text>
           {open.tokens ? <Text dimColor>tokens: {open.tokens.input + open.tokens.cacheRead + open.tokens.cacheWrite} in · {open.tokens.output} out</Text> : null}
           <Text dimColor>{open.cwd}</Text>
@@ -289,10 +345,10 @@ export const register: Register = on => {
           <Button key={`task-${t.id}`} plain label={firstLine(t.desc).slice(0, 60) || t.id} onPress={() => setView({ open: t.id })}>
             <Box flexDirection="row">
               <Cell w={wide ? 40 : 28}>{firstLine(t.desc)}</Cell>
-              <Cell w={13} color={STATUS_COLOR[t.status]}>● {t.status.toUpperCase()}</Cell>
+              <Cell w={13} color={STATUS_COLOR[t.status]}>{statusIcon(t.status)} {t.status.toUpperCase()}</Cell>
               <Cell w={9} right>{money(t.cost)}</Cell>
               {wide ? <Cell w={17}>{modelName(t.model)}</Cell> : null}
-              <Cell w={12}>{t.agent}</Cell>
+              <Cell w={12} dim={!t.agent}>{t.agent || '—'}</Cell>
               {wide ? <Cell w={12} dim>{t.requestedBy}</Cell> : null}
               <Cell w={9} right>{dur((t.end ?? now) - t.start)}</Cell>
             </Box>
@@ -314,10 +370,19 @@ export const register: Register = on => {
     const task = snap.tasks.find(t => t.tuid === e.props.tool_use_id)
     const input = (e.props.input ?? {}) as { subagent_type?: unknown }
     const type = typeof input.subagent_type === 'string' ? input.subagent_type.split(':').pop() ?? '' : ''
-    const name = task?.agent || capitalize(type)
+    const { Box, Text } = $.ui.resolve(e)
+    if (task?.status === 'queued') {
+      const row = await next(e)
+      return (
+        <Box flexDirection="row" gap={1}>
+          <Text dimColor>◌ Queued · waiting for a {typeLabel(task.type)}</Text>
+          {row}
+        </Box>
+      )
+    }
+    const name = task?.agent || typeLabel(type)
     if (!name) return next(e)
     const row = await next(e)
-    const { Box, Text } = $.ui.resolve(e)
     const done = task ? task.status !== 'running' : !e.props.isRunning
     return (
       <Box flexDirection="row" gap={1}>
@@ -333,7 +398,9 @@ export const register: Register = on => {
     if (e.props.hasSurvey) return next(e)
     const snap = await read($, snapshot)
     const running = snap.tasks.filter(t => t.status === 'running' && t.type !== 'lead').slice(0, 3)
-    if (!running.length) return next(e)
+    // Oldest waiter first: it is next in line for a slot.
+    const queued = snap.tasks.filter(t => t.status === 'queued').sort((a, b) => a.start - b.start)
+    if (!running.length && !queued.length) return next(e)
     const now = snap.at || Date.now()
     const { Box, Text } = $.ui.resolve(e)
     return (
@@ -341,6 +408,10 @@ export const register: Register = on => {
         {running.map(t => (
           <Box key={t.id}><Text dimColor wrap="truncate-end">● {t.agent} · {firstLine(t.desc)} · {dur(now - t.start)}</Text></Box>
         ))}
+        {queued.slice(0, 2).map(t => (
+          <Box key={t.id}><Text dimColor wrap="truncate-end">◌ Waiting for a {typeLabel(t.type)} · {firstLine(t.desc)} · {dur(now - t.start)}</Text></Box>
+        ))}
+        {queued.length > 2 ? <Box key="more"><Text dimColor>+{queued.length - 2} more</Text></Box> : null}
       </Box>
     )
   })

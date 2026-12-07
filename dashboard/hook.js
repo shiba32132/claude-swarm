@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // Claude Code hook: records swarm activity to ~/.claude/swarm/events.jsonl for the dashboard.
-// Never blocks or fails the session: every error is swallowed and the hook exits 0.
+// Never fails the session: every error is swallowed and the hook exits 0 (allowing the call).
+// The one deliberate block: PreToolUse(Agent|Task) for a roster role waits while every agent of that role
+// is busy (machine-wide swarm queue), and denies the call after SWARM_QUEUE_MAX_WAIT_S.
 'use strict';
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const lib = require('./lib');
 
 const clip = (s, n) => (typeof s === 'string' ? s.slice(0, n) : s);
@@ -21,6 +23,143 @@ function startServer() {
   } catch { /* ignore */ }
 }
 
+// The Claude Code process that runs this hook. Claude Code starts hooks via `/bin/sh -c "<command>"`, and sh
+// does not exec the command, so process.ppid is that short-lived shell: walk up to the first non-shell.
+const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'mksh', 'ash', 'busybox', 'fish', 'env']);
+function parentOf(pid) {
+  if (process.platform === 'linux') {
+    const st = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const close = st.lastIndexOf(')'); // comm may contain spaces/parens
+    return { ppid: Number(st.slice(close + 2).split(' ')[1]), comm: st.slice(st.indexOf('(') + 1, close) };
+  }
+  const [ppid, ...comm] = execFileSync('ps', ['-o', 'ppid=,comm=', '-p', String(pid)], { encoding: 'utf8' }).trim().split(/\s+/);
+  return { ppid: Number(ppid), comm: comm.join(' ') };
+}
+// undefined when unknown (Windows, walk failed, no non-shell ancestor): readers treat unknown as alive.
+function findClaudePid(parent = parentOf, platform = process.platform, start = process.ppid) {
+  if (platform === 'win32') return undefined;
+  try {
+    let pid = start;
+    for (let i = 0; i < 8 && pid > 1; i++) {
+      const { ppid, comm } = parent(pid);
+      if (!SHELLS.has(path.basename(comm).replace(/^-/, ''))) return pid;
+      pid = ppid;
+    }
+  } catch { /* unknown */ }
+  return undefined;
+}
+let cpidMemo = null;
+const claudePid = () => (cpidMemo === null ? (cpidMemo = findClaudePid()) : cpidMemo);
+
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const LOCK = path.join(lib.HOME, 'lock');
+const OWNER = 'owner';
+const NO_LOCK = Symbol('no lock');
+const STALE_LOCK_MS = 10e3;
+const lockWaitMs = () => Number(process.env.SWARM_LOCK_WAIT_MS) || 15e3;
+const removeTree = (p) => { try { fs.rmSync(p, { recursive: true, force: true }); } catch { /* best effort */ } };
+const readOwner = (dir) => { try { return fs.readFileSync(path.join(dir, OWNER), 'utf8'); } catch { return null; } };
+
+// What a lock is: its inode + mtime + owner file ({token, pid}). A lock re-created in its place differs.
+function lockIdentity(p = LOCK) {
+  const st = fs.statSync(p);
+  return { id: `${st.ino}:${st.mtimeMs}:${readOwner(p)}`, mtimeMs: st.mtimeMs, owner: readOwner(p) };
+}
+function isStale(ident, now = Date.now()) {
+  let pid = 0;
+  try { pid = JSON.parse(ident.owner).pid; } catch { /* no/garbled owner: age decides */ }
+  return (pid > 0 && !lib.pidAlive(pid)) || now - ident.mtimeMs > STALE_LOCK_MS;
+}
+// Move `p` back to LOCK, unless a new lock already took its place. False if it could not be restored.
+function restore(p) {
+  if (fs.existsSync(LOCK)) return false;
+  try { fs.renameSync(p, LOCK); return true; } catch { return false; }
+}
+// Remove the lock judged stale. Rename it away first (only one stealer wins the rename), then check the
+// renamed lock is the one judged: if a live lock got renamed instead, put it back.
+// Returns 'stolen', 'raced' (someone else moved it; retry), or 'live' (we hit a live lock and could not
+// restore it: the caller fails open).
+function stealLock(judged, token) {
+  const grave = `${LOCK}.stale.${token}`;
+  try { fs.renameSync(LOCK, grave); } catch { return 'raced'; }
+  let now; try { now = lockIdentity(grave).id; } catch { now = null; }
+  if (now === judged.id) { removeTree(grave); return 'stolen'; }
+  if (restore(grave)) return 'raced';
+  removeTree(grave);
+  return 'live';
+}
+// Release only our own lock: rename it away, verify the token there, put it back if it was not ours.
+function releaseLock(token) {
+  const mine = (dir) => { try { return JSON.parse(readOwner(dir)).token === token; } catch { return false; } };
+  if (!mine(LOCK)) return;
+  const grave = `${LOCK}.rel.${token}`;
+  try { fs.renameSync(LOCK, grave); } catch { return; }
+  if (mine(grave) || !restore(grave)) removeTree(grave);
+}
+
+// Run fn while holding the machine-wide queue lock: a dir (mkdir is atomic) holding an owner file
+// {token, pid}. A lock whose owner died, or older than 10s, is stale and gets stolen. Any lock trouble,
+// or waiting past lockWaitMs(), returns NO_LOCK: the caller fails open, a hook must never freeze the session.
+function withLock(fn) {
+  const token = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}`;
+  const deadline = Date.now() + lockWaitMs();
+  try { fs.mkdirSync(lib.HOME, { recursive: true }); } catch { return NO_LOCK; }
+  for (;;) {
+    try { fs.mkdirSync(LOCK); } catch (e) {
+      if (e.code !== 'EEXIST') return NO_LOCK;
+      let ident = null;
+      try { ident = lockIdentity(); } catch { /* vanished: retry now */ continue; }
+      if (isStale(ident)) {
+        const r = stealLock(ident, token);
+        if (r === 'live') return NO_LOCK;
+        continue;
+      }
+      if (Date.now() >= deadline) return NO_LOCK;
+      sleep(20);
+      continue;
+    }
+    try { fs.writeFileSync(path.join(LOCK, OWNER), JSON.stringify({ token, pid: process.pid })); } catch {
+      removeTree(LOCK); // ours, still without an owner file
+      return NO_LOCK;
+    }
+    break;
+  }
+  try { return fn(); } finally { releaseLock(token); }
+}
+
+// Grant a slot (write `dispatch`) or wait in the queue. Returns a deny message on timeout, else null.
+function admit(ev) {
+  const cap = lib.capacityOf(ev.type);
+  const dispatch = () => lib.append({ ev: 'dispatch', ...ev });
+  if (!cap) { dispatch(); return null; }
+  const { brief, ...light } = ev; // `queued` events stay small; dispatch carries the brief
+  const poll = Math.min(Number(process.env.SWARM_QUEUE_POLL_MS) || 2000, 10e3);
+  const t0 = Date.now();
+  let queuedTs = 0;
+  for (;;) {
+    const out = withLock(() => {
+      const now = Date.now();
+      const events = lib.readEvents(lib.QUEUE_TAIL_BYTES);
+      // the user cancelled this call (Esc) and started a new turn: never dispatch it
+      if (queuedTs && events.some((e) => e.sid === ev.sid && (e.ev === 'lead_start' || e.ev === 'lead_stop') && e.ts >= queuedTs)) return 'cancelled';
+      const st = lib.queueState(ev.type, events, now);
+      // FIFO: older waiters keep their claim on free slots
+      const ahead = st.waiting.filter((q) => q.tuid !== ev.tuid && (!queuedTs || q.ts < queuedTs || (q.ts === queuedTs && q.tuid < ev.tuid))).length;
+      if (st.busy + ahead < cap) { dispatch(); return 'go'; }
+      if (!queuedTs) { queuedTs = now; lib.append({ ts: now, ev: 'queued', ...light, busy: st.busy, cap, pid: process.pid }); }
+      if (now - t0 >= lib.maxWaitMs()) {
+        lib.append({ ev: 'queue_timeout', sid: ev.sid, tuid: ev.tuid, type: ev.type, waitedMs: now - queuedTs });
+        return `Swarm queue: all ${cap} ${lib.baseType(ev.type)} agents are busy; waited ${Math.round((now - queuedTs) / 60e3)} min. Try again later or reduce parallel work.`;
+      }
+      return 'wait';
+    });
+    if (out === NO_LOCK) { dispatch(); return null; } // fail open
+    if (out === 'go' || out === 'cancelled') return null;
+    if (out !== 'wait') return out;
+    sleep(poll);
+  }
+}
+
 function handle(h) {
   const sid = h.session_id;
   const base = { sid, cwd: h.cwd };
@@ -32,7 +171,7 @@ function handle(h) {
       const ts = Date.now();
       fs.mkdirSync(lib.STATE_DIR, { recursive: true });
       fs.writeFileSync(stateFile(sid), JSON.stringify({ start: ts }));
-      lib.append({ ev: 'lead_start', ...base, type: h.agent_type || 'main', prompt: clip(h.prompt, 2000), user: user() });
+      lib.append({ ev: 'lead_start', ...base, cpid: claudePid(), type: h.agent_type || 'main', prompt: clip(h.prompt, 2000), user: user() });
       break;
     }
     case 'Stop': {
@@ -45,12 +184,16 @@ function handle(h) {
     case 'PreToolUse': {
       const i = h.tool_input || {};
       if (h.tool_name !== 'Agent' && h.tool_name !== 'Task') break;
-      lib.append({ ev: 'dispatch', ...base, tuid: h.tool_use_id, type: i.subagent_type || 'general-purpose',
+      const deny = admit({ ...base, cpid: claudePid(), tuid: h.tool_use_id, type: i.subagent_type || 'general-purpose',
         desc: clip(i.description, 300), brief: clip(i.prompt, 4000), bg: !!i.run_in_background });
+      if (deny) {
+        fs.writeSync(1, JSON.stringify({ hookSpecificOutput: {
+          hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: deny } }));
+      }
       break;
     }
     case 'SubagentStart':
-      lib.append({ ev: 'agent_start', ...base, aid: h.agent_id, type: h.agent_type });
+      lib.append({ ev: 'agent_start', ...base, cpid: claudePid(), aid: h.agent_id, type: h.agent_type });
       break;
     case 'SubagentStop': {
       const u = lib.usageFromTranscript(h.agent_transcript_path);
@@ -65,9 +208,13 @@ function handle(h) {
   }
 }
 
-let input = '';
-process.stdin.on('data', (d) => (input += d));
-process.stdin.on('end', () => {
-  try { handle(JSON.parse(input)); } catch { /* never break the session */ }
-  process.exit(0);
-});
+if (require.main === module) {
+  let input = '';
+  process.stdin.on('data', (d) => (input += d));
+  process.stdin.on('end', () => {
+    try { handle(JSON.parse(input)); } catch { /* never break the session */ }
+    process.exit(0);
+  });
+} else {
+  module.exports = { findClaudePid, withLock, lockIdentity, stealLock, NO_LOCK, LOCK }; // for tests
+}

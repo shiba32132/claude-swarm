@@ -1,5 +1,5 @@
 'use strict';
-// lead-reminder.js (UserPromptSubmit hook) and how install.sh registers it.
+// lead-reminder.js (UserPromptSubmit hook) and how install.js registers it.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -53,13 +53,13 @@ test('agent_type: reminds for lead or absent, silent for any other explicit agen
 });
 
 function install(home, ...args) {
-  const r = spawnSync('bash', [path.join(ROOT, 'install.sh'), ...args], { env: { ...process.env, HOME: home, SWARM_SKIP_PLUGIN: '1' }, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'install.js'), ...args], { env: { ...process.env, HOME: home, USERPROFILE: home, SWARM_SKIP_PLUGIN: '1' }, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   return JSON.parse(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8'));
 }
 const cmds = (s, ev) => (s.hooks?.[ev] || []).flatMap((g) => g.hooks.map((h) => path.basename(h.command.replace(/"/g, ''))));
 
-test('install.sh registers the reminder once, next to hook.js, and keeps foreign hooks', () => {
+test('install.js registers the reminder once, next to hook.js, and keeps foreign hooks', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-inst-'));
   fs.mkdirSync(path.join(home, '.claude'));
   fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'mine.sh' }] }] } }));
@@ -78,4 +78,42 @@ test('install.sh registers the reminder once, next to hook.js, and keeps foreign
   const s2 = install(home2, '--no-board');
   assert.deepEqual(Object.keys(s2.hooks), ['UserPromptSubmit']);
   assert.deepEqual(cmds(s2, 'UserPromptSubmit'), ['lead-reminder.js']);
+});
+
+test('install.js run twice gives identical settings and installs the files', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-inst-'));
+  const read = () => fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8');
+  install(home);
+  const first = read();
+  install(home);
+  assert.equal(read(), first);
+  const s = JSON.parse(first);
+  assert.equal(s.agent, 'lead');
+  for (const ev of ['SessionStart', 'Stop', 'SubagentStart', 'SubagentStop', 'SessionEnd', 'PreToolUse']) assert.equal(s.hooks[ev].length, 1, ev);
+  assert.equal(s.hooks.PreToolUse[0].matcher, 'Agent|Task');
+  for (const g of Object.values(s.hooks).flat()) for (const h of g.hooks) assert.ok(!h.command.includes('\\'), h.command);
+  for (const f of ['agents/lead.md', 'skills', 'swarm/app/hook.js', 'swarm/app/server.js', 'swarm/marketplace/.claude-plugin/marketplace.json', 'CLAUDE.md']) {
+    assert.ok(fs.existsSync(path.join(home, '.claude', f)), f);
+  }
+});
+
+test('install.js replaces Windows-style (backslash) hook paths instead of duplicating them', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-inst-'));
+  fs.mkdirSync(path.join(home, '.claude'));
+  const win = (f) => ({ type: 'command', command: `node "C:\\Users\\me\\.claude\\swarm\\app\\${f}"`, timeout: 10 });
+  fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify({ hooks: {
+    UserPromptSubmit: [{ hooks: [win('hook.js'), win('lead-reminder.js')] }], Stop: [{ hooks: [win('hook.js')] }] } }));
+  const s = install(home);
+  assert.deepEqual(cmds(s, 'UserPromptSubmit'), ['hook.js', 'lead-reminder.js']);
+  assert.equal(s.hooks.Stop.length, 1);
+  assert.equal(s.hooks.Stop[0].hooks.length, 1);
+});
+
+test('install.sh wrapper forwards flags to install.js', { skip: process.platform === 'win32' }, () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-inst-'));
+  const r = spawnSync('bash', [path.join(ROOT, 'install.sh'), '--no-board'], { env: { ...process.env, HOME: home, SWARM_SKIP_PLUGIN: '1' }, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const s = JSON.parse(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8'));
+  assert.deepEqual(Object.keys(s.hooks), ['UserPromptSubmit']);
+  assert.ok(!fs.existsSync(path.join(home, '.claude', 'swarm', 'app', 'hook.js')));
 });

@@ -1,0 +1,145 @@
+#!/usr/bin/env node
+// Install the Claude Code swarm (Windows, macOS, Linux; Node >= 18, built-ins only):
+//  - agents (Lead + workers) and skills
+//  - Lead as the default agent of the main session (auto-routing)
+//  - activity hook -> ~/.claude/swarm/events.jsonl
+//  - "swarm-board" pane beside the chat (Agents / Tasks), plus a web dashboard on localhost:7777
+//
+//   node install.js                     user level (~/.claude): every project
+//   node install.js --project <repo>    one repo (<repo>/.claude); the log and the pane stay user level
+//   node install.js --no-default-lead   don't make Lead the default agent
+//   node install.js --no-board          don't install the hook, pane and dashboard
+//   node install.js --no-lead-reminder  don't remind every session (incl. resumed old ones), each prompt, that it is Lead
+//   SWARM_SKIP_PLUGIN=1 node install.js don't call `claude plugin ...` (dry runs, CI)
+'use strict';
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const die = (msg) => { console.error(msg); process.exit(1); };
+const SRC = __dirname;
+let DEFAULT_LEAD = true, BOARD = true, REMINDER = true, ROOT = '';
+const argv = process.argv.slice(2);
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i];
+  if (a === '--project') { ROOT = argv[++i]; if (!ROOT) die('--project: project path required'); }
+  else if (a === '--no-default-lead') DEFAULT_LEAD = false;
+  else if (a === '--no-board') BOARD = false;
+  else if (a === '--no-lead-reminder') REMINDER = false;
+  else die(`unknown option: ${a}`);
+}
+if (Number(process.versions.node.split('.')[0]) < 18) die(`Node.js >= 18 is required (found ${process.version})`);
+
+const USER_CLAUDE = path.join(os.homedir(), '.claude');
+const DEST = ROOT ? path.join(path.resolve(ROOT), '.claude') : USER_CLAUDE;
+const MD = ROOT ? path.join(path.resolve(ROOT), 'CLAUDE.md') : path.join(DEST, 'CLAUDE.md');
+const SWARM = path.join(USER_CLAUDE, 'swarm');
+const APP = path.join(SWARM, 'app');
+const fwd = (p) => p.split(path.sep).join('/'); // hook commands use / on every platform (Windows node accepts C:/...)
+
+// 1) Agents and skills
+fs.mkdirSync(path.join(DEST, 'agents'), { recursive: true });
+fs.mkdirSync(path.join(DEST, 'skills'), { recursive: true });
+for (const f of fs.readdirSync(path.join(SRC, 'agents')).filter((f) => f.endsWith('.md'))) {
+  fs.copyFileSync(path.join(SRC, 'agents', f), path.join(DEST, 'agents', f));
+}
+fs.cpSync(path.join(SRC, 'skills'), path.join(DEST, 'skills'), { recursive: true });
+
+// 2) Dashboard app, marketplace (pane plugin), reminder
+if (BOARD) {
+  const market = path.join(SWARM, 'marketplace');
+  fs.mkdirSync(APP, { recursive: true });
+  fs.mkdirSync(market, { recursive: true });
+  for (const f of fs.readdirSync(path.join(SRC, 'dashboard')).filter((f) => f.endsWith('.js') || f === 'index.html')) {
+    fs.copyFileSync(path.join(SRC, 'dashboard', f), path.join(APP, f));
+  }
+  for (const d of ['plugins', '.claude-plugin']) {
+    fs.rmSync(path.join(market, d), { recursive: true, force: true });
+    fs.cpSync(path.join(SRC, d), path.join(market, d), { recursive: true });
+  }
+}
+if (REMINDER) {
+  fs.mkdirSync(APP, { recursive: true });
+  fs.copyFileSync(path.join(SRC, 'dashboard', 'lead-reminder.js'), path.join(APP, 'lead-reminder.js'));
+}
+
+// 3) Shared conventions block in CLAUDE.md (only the marked block is replaced).
+fs.mkdirSync(path.dirname(MD), { recursive: true });
+const block = fs.readFileSync(path.join(SRC, 'CLAUDE.md'), 'utf8').trim();
+let text = fs.existsSync(MD) ? fs.readFileSync(MD, 'utf8') : '';
+const re = /<!-- claude-swarm:begin -->[\s\S]*?<!-- claude-swarm:end -->/;
+text = re.test(text) ? text.replace(re, () => block) : (text.trimEnd() + '\n\n' + block + '\n').trimStart();
+fs.writeFileSync(MD, text);
+
+// 4) settings.json
+const settingsPath = path.join(DEST, 'settings.json');
+let s = {};
+try {
+  const raw = fs.readFileSync(settingsPath, 'utf8');
+  if (raw.trim()) s = JSON.parse(raw);
+} catch (e) {
+  if (e.code !== 'ENOENT') die(`cannot read ${settingsPath}: ${e.message}`);
+}
+if (DEFAULT_LEAD) s.agent = 'lead';
+s.hooks = s.hooks || {};
+// Replace our hooks in one event: drop earlier copies of the scripts we manage (keep everything else),
+// then add one group with the commands still wanted. Matches / and \ so re-runs on Windows don't duplicate.
+const isManaged = (cmd, file) => new RegExp(`[\\\\/]swarm[\\\\/]app[\\\\/]${file.replace(/\./g, '\\.')}`).test(String(cmd || ''));
+const set = (event, matcher, managed, cmds) => {
+  const list = s.hooks[event] || [];
+  for (const g of list) g.hooks = (g.hooks || []).filter((h) => !managed.some((m) => isManaged(h.command, m)));
+  s.hooks[event] = list.filter((g) => g.hooks.length);
+  if (cmds.length) {
+    s.hooks[event].push({
+      ...(matcher ? { matcher } : {}),
+      hooks: cmds.map(([f, timeout]) => ({ type: 'command', command: `node "${fwd(path.join(APP, f))}"`, timeout })),
+    });
+  }
+  if (!s.hooks[event].length) delete s.hooks[event];
+};
+// The reminder is always managed (so --no-lead-reminder removes an earlier install); hook.js only with the board.
+const managed = BOARD ? ['hook.js', 'lead-reminder.js'] : ['lead-reminder.js'];
+const prompt = [...(BOARD ? [['hook.js', 10]] : []), ...(REMINDER ? [['lead-reminder.js', 10]] : [])];
+set('UserPromptSubmit', null, managed, prompt);
+if (BOARD) {
+  ['SessionStart', 'Stop', 'SubagentStart', 'SubagentStop', 'SessionEnd'].forEach((e) => set(e, null, ['hook.js'], [['hook.js', 10]]));
+  set('PreToolUse', 'Agent|Task', ['hook.js'], [['hook.js', 1900]]); // may wait in the swarm queue (SWARM_QUEUE_MAX_WAIT_S, default 1800)
+}
+if (!Object.keys(s.hooks).length) delete s.hooks;
+try {
+  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+  fs.writeFileSync(settingsPath, JSON.stringify(s, null, 2) + '\n');
+} catch (e) {
+  die(`cannot write ${settingsPath}: ${e.message}`);
+}
+
+console.log(`Installed agents -> ${path.join(DEST, 'agents')}, skills -> ${path.join(DEST, 'skills')}, conventions -> ${MD}`);
+if (DEFAULT_LEAD) console.log(`Lead is the default agent (${settingsPath})`);
+if (REMINDER) console.log(`Lead reminder on every prompt (${settingsPath}; SWARM_LEAD_REMINDER=0 to mute)`);
+
+// 5) Pane plugin via the claude CLI (optional; failures are warnings)
+const onPath = (cmd) => {
+  const exts = process.platform === 'win32' ? (process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';') : [''];
+  return (process.env.PATH || '').split(path.delimiter).filter(Boolean)
+    .some((dir) => exts.some((ext) => { try { return fs.statSync(path.join(dir, cmd + ext)).isFile(); } catch { return false; } }));
+};
+const claude = (...args) => {
+  const r = spawnSync('claude', args, { stdio: 'ignore', shell: process.platform === 'win32' });
+  return !r.error && r.status === 0;
+};
+if (BOARD) {
+  const market = path.join(SWARM, 'marketplace');
+  if (process.env.SWARM_SKIP_PLUGIN !== '1' && onPath('claude')) {
+    const q = process.platform === 'win32' ? `"${market}"` : market; // shell:true on Windows needs quoting
+    claude('plugin', 'marketplace', 'add', q) || claude('plugin', 'marketplace', 'update', 'claude-swarm');
+    if (claude('plugin', 'install', 'swarm-board@claude-swarm', '--scope', 'user') || claude('plugin', 'update', 'swarm-board@claude-swarm')) {
+      console.log('Pane plugin installed: swarm-board@claude-swarm');
+    } else {
+      console.log(`Pane plugin: run  /plugin marketplace add ${market}  then  /plugin install swarm-board@claude-swarm`);
+    }
+  }
+  console.log(`Activity log -> ${path.join(SWARM, 'events.jsonl')}`);
+  console.log('Pane: restart Claude Code; it opens beside the chat (or type /swarm-board)');
+  console.log(`Web dashboard: http://localhost:7777  (starts with each session; or: node "${fwd(path.join(APP, 'server.js'))}")`);
+}
