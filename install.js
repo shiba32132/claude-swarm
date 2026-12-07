@@ -10,7 +10,7 @@
 //   node install.js --project <repo>    one repo (<repo>/.claude); the log and the pane stay user level
 //   node install.js --no-default-lead   don't make Lead the default agent
 //   node install.js --no-board          don't install the hook, pane and dashboard
-//   node install.js --no-lead-reminder  don't remind every session (incl. resumed old ones), each prompt, that it is Lead
+//   node install.js --no-lead-reminder  don't remind every session (incl. resumed old ones) that it is Lead
 //   SWARM_SKIP_PLUGIN=1 node install.js don't call `claude plugin ...` (dry runs, CI)
 'use strict';
 const fs = require('fs');
@@ -104,10 +104,11 @@ const set = (event, matcher, managed, cmds) => {
 };
 // The reminder is always managed (so --no-lead-reminder removes an earlier install); hook.js only with the board.
 const managed = BOARD ? ['hook.js', 'lead-reminder.js'] : ['lead-reminder.js'];
-const prompt = [...(BOARD ? [['hook.js', 10]] : []), ...(REMINDER ? [['lead-reminder.js', 10]] : [])];
-set('UserPromptSubmit', null, managed, prompt);
+const withReminder = [...(BOARD ? [['hook.js', 10]] : []), ...(REMINDER ? [['lead-reminder.js', 10]] : [])];
+set('UserPromptSubmit', null, managed, withReminder);
+set('SessionStart', null, managed, withReminder); // the reminder only resets its per-session marker here
 if (BOARD) {
-  ['SessionStart', 'Stop', 'SubagentStart', 'SubagentStop', 'SessionEnd'].forEach((e) => set(e, null, ['hook.js'], [['hook.js', 10]]));
+  ['Stop', 'SubagentStart', 'SubagentStop', 'SessionEnd'].forEach((e) => set(e, null, ['hook.js'], [['hook.js', 10]]));
   set('PreToolUse', 'Agent|Task', ['hook.js'], [['hook.js', 1900]]); // may wait in the swarm queue (SWARM_QUEUE_MAX_WAIT_S, default 1800)
 }
 if (!Object.keys(s.hooks).length) delete s.hooks;
@@ -127,7 +128,7 @@ if (!ROOT) {
 
 console.log(`Installed agents -> ${path.join(DEST, 'agents')}, skills -> ${path.join(DEST, 'skills')}, conventions -> ${MD}`);
 if (DEFAULT_LEAD) console.log(`Lead is the default agent (${settingsPath})`);
-if (REMINDER) console.log(`Lead reminder on every prompt (${settingsPath}; SWARM_LEAD_REMINDER=0 to mute)`);
+if (REMINDER) console.log(`Lead reminder: full on a session's first prompt, a one-line nudge after (${settingsPath}; SWARM_LEAD_REMINDER=0 to mute)`);
 
 // 6) Pane plugin via the claude CLI (optional; failures are warnings)
 const onPath = (cmd) => {

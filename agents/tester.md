@@ -27,6 +27,7 @@ Results: <scenario — pass/fail — evidence path>
 Bugs: <repro steps, expected vs actual>
 Tests added: <files>
 ```
+Keep it ≤ ~150 words; logs and screenshots go to the evidence dir, reference them by path.
 
 ## Growth
 When a tool was missing or the environment fought you, record the fix (install command, env quirk, port) in your memory so next time is faster.

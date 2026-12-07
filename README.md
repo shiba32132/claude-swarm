@@ -34,7 +34,7 @@ Tuỳ chọn khác:
 - Không đặt Lead làm agent mặc định: `node install.js --no-default-lead`. Khi đó bạn chạy Lead bằng `claude --agent lead`.
 - Không cài pane và log: `node install.js --no-board`.
 - Mỗi lần bạn gửi prompt, mọi phiên (kể cả phiên cũ được resume, có từ trước khi cài swarm) đều được nhắc rằng nó là
-  Lead và phải giao việc cho worker. Tắt hẳn: `node install.js --no-lead-reminder`; tắt tạm: đặt biến môi trường
+  Lead và phải giao việc cho worker (đầy đủ ở prompt đầu tiên, sau đó một dòng). Tắt hẳn: `node install.js --no-lead-reminder`; tắt tạm: đặt biến môi trường
   `SWARM_LEAD_REMINDER=0`. `--no-default-lead` không tắt lời nhắc này.
 - Bản web của dashboard ở http://localhost:7777, tự khởi động cùng phiên. Có thể chạy tay bằng `node ~/.claude/swarm/app/server.js`.
 - Thanh trạng thái (tuỳ chọn): thêm vào `~/.claude/settings.json`:
@@ -62,11 +62,30 @@ duyệt, và hỏi trước các thao tác không đảo ngược được.
 | Lead | Opus 5.5 | điều phối, định tuyến, kiểm tra kết quả |
 | Coder 1 (`coder`) | Opus 5.5 | code khó: đồng thời, bảo mật, migration dữ liệu, thay đổi xuyên nhiều phần, chưa rõ nguyên nhân, hiệu năng; nhận việc leo thang từ Coder 2/3 |
 | Coder 2, 3 (`coder-lite`) | Sonnet 5.5 | code đơn giản, spec rõ: một phân hệ, nguyên nhân đã biết, khoảng ≤ 100 dòng |
-| Researcher, Reviewer, Tester, UX | Opus 5.5 | nghiên cứu, review, kiểm chứng, UX |
+| Researcher, Reviewer, Tester, UX | Opus 5.5 cho việc khó; Sonnet cho việc đơn giản | nghiên cứu, review, kiểm chứng, UX |
 
 Quy tắc leo thang: Lead đếm số lần Tester FAIL theo từng lỗi (cùng kịch bản/nguyên nhân). Nếu việc của Coder 2/3 bị
 FAIL từ 3 lần trở lên cho cùng một lỗi, hoặc Coder 2/3 báo `blocked` vì việc quá khó, Lead chuyển việc sang Coder 1
 kèm toàn bộ lịch sử (brief, diff, báo cáo của Tester). Coder 1 có thêm 2 vòng sửa, sau đó Lead hỏi bạn.
+
+## Tiết kiệm token
+
+Mỗi worker khởi động "lạnh" và phải đọc lại file, nên số lần gọi agent là chi phí chính. Lead tuân theo:
+
+- **Model theo độ khó**: Researcher/Reviewer/Tester/UX chạy Sonnet (`model: "sonnet"`) cho việc đơn giản (review diff nhỏ,
+  chạy bộ test có sẵn, tra cứu nhanh), Opus cho việc khó. Coder 1 vẫn là Opus, Coder 2/3 vẫn là Sonnet.
+- **Ít lần gọi agent hơn**: thay đổi rất nhỏ (tài liệu, comment, giá trị config, sửa hiển nhiên ≤ ~10 dòng) chỉ cần
+  `coder-lite`, Lead tự đọc diff, không review/test. Thay đổi nhỏ: một `reviewer` (cả hai trục), `tester` chỉ khi hành vi
+  đổi mà coder chưa chạy test bao phủ. Hai `reviewer` chỉ cho diff lớn/rủi ro. Tra cứu file/symbol đơn thuần: Lead tự
+  Grep/Read hoặc dùng agent `Explore`, không gọi `researcher`.
+- **Dùng lại ngữ cảnh**: vòng sửa lỗi gửi lại cho đúng worker cũ bằng SendMessage; chỉ gọi worker mới khi leo thang
+  `coder-lite` → `coder` hoặc worker cũ không còn.
+- **Brief gọn**: trỏ tới file/dòng/tài liệu bằng đường dẫn thay vì dán nội dung; spec nguyên văn nhưng không kèm cả lịch sử.
+- **Báo cáo ngắn**: worker kết thúc bằng báo cáo ≤ ~150 từ (trạng thái, file đã sửa, lệnh kiểm chứng + kết quả, vấn đề còn
+  mở); không dán diff hay nội dung file trừ khi được hỏi.
+- **Nhắc Lead gọn**: hook `lead-reminder.js` gửi đầy đủ quy tắc ở prompt đầu tiên của phiên (và sau khi phiên khởi động
+  lại hoặc compact), các prompt sau chỉ một dòng nhắc. `CLAUDE.md` (nạp vào mọi phiên và mọi subagent) chỉ giữ phần tối
+  thiểu; quy tắc đầy đủ nằm trong `agents/lead.md`.
 
 ## Hàng đợi
 

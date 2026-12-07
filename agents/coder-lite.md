@@ -37,6 +37,7 @@ Changed: <files>
 Verification: <commands run + pass/fail>
 Notes: <decisions, mismatches, follow-ups; screenshot paths>
 ```
+Keep it ≤ ~150 words: no full diffs or file dumps unless asked (Lead reads the files itself).
 
 ## Memory
 Check your agent memory for repo gotchas before starting. Record durable lessons (one fact each: "When X, do Y" + evidence). Don't record task status.

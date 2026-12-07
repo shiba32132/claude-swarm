@@ -10,11 +10,14 @@ const { spawnSync } = require('child_process');
 const ROOT = path.join(__dirname, '..', '..');
 const HOOK = path.join(ROOT, 'dashboard', 'lead-reminder.js');
 
+// Each call gets a fresh SWARM_HOME unless one is passed, so the per-session marker starts empty.
 function run(stdin, env = {}) {
-  const env0 = { ...process.env }; delete env0.SWARM_LEAD_REMINDER;
+  const env0 = { ...process.env, SWARM_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-rem-')) };
+  delete env0.SWARM_LEAD_REMINDER;
   return spawnSync(process.execPath, [HOOK], { input: stdin, env: { ...env0, ...env }, encoding: 'utf8' });
 }
 const prompt = JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's', prompt: 'fix the bug' });
+const context = (r) => JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
 
 test('prints additionalContext for UserPromptSubmit', () => {
   const r = run(prompt);
@@ -22,6 +25,25 @@ test('prints additionalContext for UserPromptSubmit', () => {
   const o = JSON.parse(r.stdout).hookSpecificOutput;
   assert.equal(o.hookEventName, 'UserPromptSubmit');
   assert.match(o.additionalContext, /you are Lead/);
+});
+
+test('full reminder on the first prompt, a one-line nudge after, full again after SessionStart', () => {
+  const env = { SWARM_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-rem-')) };
+  const first = context(run(prompt, env));
+  assert.match(first, /coder-lite/);
+  const nudge = context(run(prompt, env));
+  assert.match(nudge, /you are Lead/);
+  assert.ok(nudge.split(/\s+/).length <= 25, nudge);
+  assert.ok(nudge.length < first.length / 3);
+  // another session still gets the full reminder
+  assert.match(context(run(JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 't', prompt: 'x' }), env)), /coder-lite/);
+  for (const source of ['startup', 'resume', 'compact']) {
+    const r = run(JSON.stringify({ hook_event_name: 'SessionStart', session_id: 's', source }), env);
+    assert.equal(r.status, 0);
+    assert.equal(r.stdout, '');
+    assert.equal(context(run(prompt, env)), first, source);
+    assert.equal(context(run(prompt, env)), nudge, source);
+  }
 });
 
 test('prints nothing for other events, when disabled, or on garbage', () => {
@@ -47,6 +69,7 @@ test('mentions coder-lite routing and the 3-failure escalation', () => {
 test('agent_type: reminds for lead or absent, silent for any other explicit agent', () => {
   const withType = (agent_type) => JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's', prompt: 'x', agent_type });
   assert.equal(run(withType('coder')).stdout, '');
+  assert.equal(run(JSON.stringify({ hook_event_name: 'SessionStart', session_id: 's', agent_type: 'coder' })).stdout, '');
   assert.equal(run(withType('researcher')).stdout, '');
   assert.match(run(withType('lead')).stdout, /you are Lead/);
   assert.match(run(prompt).stdout, /you are Lead/);
@@ -67,6 +90,7 @@ test('install.js registers the reminder once, next to hook.js, and keeps foreign
   install(home, '--no-default-lead');
   const s = install(home, '--no-default-lead');
   assert.deepEqual(cmds(s, 'UserPromptSubmit'), ['mine.sh', 'hook.js', 'lead-reminder.js']);
+  assert.deepEqual(cmds(s, 'SessionStart'), ['hook.js', 'lead-reminder.js']);
   const g = s.hooks.UserPromptSubmit[1];
   assert.deepEqual(g.hooks.map((h) => h.timeout), [10, 10]);
   assert.equal(s.hooks.PreToolUse[0].hooks[0].timeout, 1900);
@@ -74,11 +98,14 @@ test('install.js registers the reminder once, next to hook.js, and keeps foreign
   assert.ok(fs.existsSync(path.join(home, '.claude', 'swarm', 'app', 'lead-reminder.js')));
 
   // --no-lead-reminder removes it again; --no-board still installs it
-  assert.deepEqual(cmds(install(home, '--no-lead-reminder'), 'UserPromptSubmit'), ['mine.sh', 'hook.js']);
+  const s1 = install(home, '--no-lead-reminder');
+  assert.deepEqual(cmds(s1, 'UserPromptSubmit'), ['mine.sh', 'hook.js']);
+  assert.deepEqual(cmds(s1, 'SessionStart'), ['hook.js']);
   const home2 = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-inst-'));
   const s2 = install(home2, '--no-board');
-  assert.deepEqual(Object.keys(s2.hooks), ['UserPromptSubmit']);
+  assert.deepEqual(Object.keys(s2.hooks), ['UserPromptSubmit', 'SessionStart']);
   assert.deepEqual(cmds(s2, 'UserPromptSubmit'), ['lead-reminder.js']);
+  assert.deepEqual(cmds(s2, 'SessionStart'), ['lead-reminder.js']);
 });
 
 test('install.js run twice gives identical settings and installs the files', () => {
@@ -120,7 +147,7 @@ test('install.js on win32 pins the absolute node path and replaces old `node "..
     const all = Object.values(s.hooks).flatMap((g) => g.flatMap((x) => x.hooks.map((h) => h.command)));
     const mine = all.filter((c) => /swarm\/app\//.test(c));
     assert.ok(mine.length >= 2 && mine.every((c) => c.startsWith(`"${process.execPath.split(path.sep).join('/')}" "`)), mine.join('\n'));
-    assert.equal(mine.length, 8); // same hook count as a plain-node install: no duplicates
+    assert.equal(mine.length, 9); // same hook count as a plain-node install: no duplicates
     assert.equal(s.hooks.UserPromptSubmit.flatMap((g) => g.hooks).length, 2);
   } finally { install.env = {}; }
 });
@@ -130,7 +157,7 @@ test('install.sh wrapper forwards flags to install.js', { skip: process.platform
   const r = spawnSync('bash', [path.join(ROOT, 'install.sh'), '--no-board'], { env: { ...process.env, HOME: home, SWARM_SKIP_PLUGIN: '1' }, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const s = JSON.parse(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8'));
-  assert.deepEqual(Object.keys(s.hooks), ['UserPromptSubmit']);
+  assert.deepEqual(Object.keys(s.hooks), ['UserPromptSubmit', 'SessionStart']);
   assert.ok(!fs.existsSync(path.join(home, '.claude', 'swarm', 'app', 'hook.js')));
 });
 
