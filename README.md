@@ -79,9 +79,21 @@ không bao giờ phải xếp hàng. Công suất lấy từ roster (`slots` × 
   có timeout 1900 giây nên giá trị bị chặn ở tối đa 1850 giây.
 - `SWARM_QUEUE_POLL_MS` (mặc định 2000): bao lâu kiểm tra lại một lần.
 
+## Phiên cloud
+
+Mỗi phiên cloud (claude.ai/code trên web hoặc iPhone) chạy trong container mới. Để mọi phiên cloud đều có swarm, thêm
+một lần vào Setup script của môi trường cloud (menu môi trường → Edit → Setup script):
+
+```bash
+if [ ! -d /tmp/claude-swarm ]; then git clone -q --depth 1 https://github.com/shiba32132/claude-swarm.git /tmp/claude-swarm || true; fi
+if [ -f /tmp/claude-swarm/install.js ]; then SWARM_SKIP_PLUGIN=1 node /tmp/claude-swarm/install.js || true; fi
+```
+
+Script không bao giờ làm hỏng phiên: nếu không tải được repo, phiên vẫn chạy, chỉ là không có swarm.
+
 ## Giới hạn
 
-- Phiên cloud (web) không có `~/.claude` nên không có hook và hàng đợi; chỉ có khối trong `CLAUDE.md` nếu được commit vào repo.
+- Phiên cloud (web/iPhone) chỉ có swarm khi môi trường cloud có setup script chạy `install.js` (xem "Phiên cloud"). Pane Swarm không hiện trên web; dùng log và hàng đợi như bình thường.
 - Hàng đợi chỉ có tác dụng trên từng máy, không chia sẻ giữa các máy.
 - Windows: `node install.js` không cần bash, nhưng chưa được thử trên máy Windows thật.
 - `--no-default-lead` không tắt lời nhắc Lead: lời nhắc vẫn chạy trừ khi dùng `--no-lead-reminder`. Lời nhắc không áp dụng cho
@@ -96,7 +108,6 @@ CLAUDE.md      quy ước chung: thư mục thoughts/shared/, mục "## Repo gui
 dashboard/     hook.js (ghi log hoạt động), lib.js, server.js + index.html (web), statusline.js
 plugins/swarm-board/   mod pane cạnh khung chat (đọc ~/.claude/swarm/events.jsonl)
 .claude-plugin/marketplace.json   marketplace cục bộ để cài pane
-originals/     template gốc của agent-swarm (SOUL/IDENTITY/CLAUDE/TOOLS/HEARTBEAT) để tham khảo
 ```
 
 Nên thêm vào CLAUDE.md của mỗi repo:
