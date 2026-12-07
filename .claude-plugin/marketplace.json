@@ -1,0 +1,7 @@
+{
+  "name": "claude-swarm",
+  "owner": { "name": "claude-swarm" },
+  "plugins": [
+    { "name": "swarm-board", "source": "./plugins/swarm-board", "description": "Pane beside the chat: swarm agent status and task history" }
+  ]
+}
