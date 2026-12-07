@@ -53,10 +53,11 @@ test('agent_type: reminds for lead or absent, silent for any other explicit agen
 });
 
 function install(home, ...args) {
-  const r = spawnSync(process.execPath, [path.join(ROOT, 'install.js'), ...args], { env: { ...process.env, HOME: home, USERPROFILE: home, SWARM_SKIP_PLUGIN: '1' }, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'install.js'), ...args], { env: { ...process.env, ...install.env, HOME: home, USERPROFILE: home, SWARM_SKIP_PLUGIN: '1' }, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   return JSON.parse(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8'));
 }
+install.env = {};
 const cmds = (s, ev) => (s.hooks?.[ev] || []).flatMap((g) => g.hooks.map((h) => path.basename(h.command.replace(/"/g, ''))));
 
 test('install.js registers the reminder once, next to hook.js, and keeps foreign hooks', () => {
@@ -107,6 +108,21 @@ test('install.js replaces Windows-style (backslash) hook paths instead of duplic
   assert.deepEqual(cmds(s, 'UserPromptSubmit'), ['hook.js', 'lead-reminder.js']);
   assert.equal(s.hooks.Stop.length, 1);
   assert.equal(s.hooks.Stop[0].hooks.length, 1);
+});
+
+test('install.js on win32 pins the absolute node path and replaces old `node "..."` hooks', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-inst-'));
+  install(home); // plain `node` form first
+  install.env = { SWARM_TEST_PLATFORM: 'win32' };
+  try {
+    install(home);
+    const s = install(home);
+    const all = Object.values(s.hooks).flatMap((g) => g.flatMap((x) => x.hooks.map((h) => h.command)));
+    const mine = all.filter((c) => /swarm\/app\//.test(c));
+    assert.ok(mine.length >= 2 && mine.every((c) => c.startsWith(`"${process.execPath.split(path.sep).join('/')}" "`)), mine.join('\n'));
+    assert.equal(mine.length, 8); // same hook count as a plain-node install: no duplicates
+    assert.equal(s.hooks.UserPromptSubmit.flatMap((g) => g.hooks).length, 2);
+  } finally { install.env = {}; }
 });
 
 test('install.sh wrapper forwards flags to install.js', { skip: process.platform === 'win32' }, () => {

@@ -38,6 +38,9 @@ const MD = ROOT ? path.join(path.resolve(ROOT), 'CLAUDE.md') : path.join(DEST, '
 const SWARM = path.join(USER_CLAUDE, 'swarm');
 const APP = path.join(SWARM, 'app');
 const fwd = (p) => p.split(path.sep).join('/'); // hook commands use / on every platform (Windows node accepts C:/...)
+// On Windows a portable node may be on the user PATH only, which the desktop app can miss: pin the absolute path.
+// Elsewhere keep plain `node` (nvm users switch versions). SWARM_TEST_PLATFORM exists only for tests.
+const NODE = (process.env.SWARM_TEST_PLATFORM || process.platform) === 'win32' ? `"${fwd(process.execPath)}"` : 'node';
 
 // 1) Agents and skills
 fs.mkdirSync(path.join(DEST, 'agents'), { recursive: true });
@@ -94,7 +97,7 @@ const set = (event, matcher, managed, cmds) => {
   if (cmds.length) {
     s.hooks[event].push({
       ...(matcher ? { matcher } : {}),
-      hooks: cmds.map(([f, timeout]) => ({ type: 'command', command: `node "${fwd(path.join(APP, f))}"`, timeout })),
+      hooks: cmds.map(([f, timeout]) => ({ type: 'command', command: `${NODE} "${fwd(path.join(APP, f))}"`, timeout })),
     });
   }
   if (!s.hooks[event].length) delete s.hooks[event];
