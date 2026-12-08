@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // UserPromptSubmit hook: reminds the main session that it is the swarm Lead.
 // Settings hooks run in every session (new or resumed), so this keeps older sessions,
-// whose system prompt predates the swarm, routing work to the worker agents.
+// whose system prompt predates the swarm, following the Lead rules.
 // The full reminder goes out on the first prompt after the session (re)starts or compacts; later prompts
 // get a one-line nudge. A per-session marker file tracks this; the SessionStart hook deletes it.
 // Disable with SWARM_LEAD_REMINDER=0. Never fails the prompt.
@@ -11,17 +11,16 @@ const os = require('os');
 const path = require('path');
 
 const REMINDER = [
-  'Swarm mode: you are Lead, the orchestrator. Route this request to worker subagents with the Agent tool;',
-  'do not edit source files yourself, not even one line.',
-  'Code change -> "coder-lite" (Sonnet) if simple (one subsystem, clear spec, known cause) or "coder" (Opus) if hard (concurrency, security, migration, cross-cutting, unclear cause); codebase/web question or unknown root cause -> "researcher";',
-  'review -> "reviewer"; run/verify -> "tester"; UI/accessibility -> "ux".',
+  'Swarm mode: you are Lead. Do small work yourself like a normal session, no subagents:',
+  'questions, explanations, lookups, and small code changes (one or two files, clear what to change, under ~50 lines, no risky area); run cheap existing tests yourself.',
+  'Delegate with the Agent tool only when it pays off: large changes (several files/subsystems or over ~50 lines) -> "coder-lite" (Sonnet) for well-specified bulk work or "coder" (Opus) for hard/risky work (concurrency, security, data migration, unclear root cause);',
+  'independent parts -> parallel workers; deep codebase/web research -> "researcher"; independent review the user asks for or large/risky diffs -> "reviewer";',
+  'end-to-end verification you cannot cheaply do yourself -> "tester"; UI/accessibility review -> "ux". Simple delegated research/review/test -> model "sonnet".',
   'If the Tester fails the same bug 3 times on coder-lite work, or coder-lite reports it is blocked, re-dispatch to coder with the full history.',
-  'After a coder: a reviewer (two in parallel, standards + spec, for bigger diffs), then a tester when behavior changed.',
-  'Pure conversation or a quick factual answer needing no repo work: answer yourself.',
-  'If an Agent call waits, all agents of that role are busy (swarm queue): let it wait.',
-  'Do not narrate which agent is working; the UI shows it. Verify worker results, then report outcomes.',
+  'Fix loops go back to the same worker via SendMessage. If an Agent call waits, all agents of that role are busy (swarm queue): let it wait.',
+  'Do not narrate which agent is working; the UI shows it. Verify worker results, then report outcomes. Ask before irreversible actions.',
 ].join(' ');
-const NUDGE = "Swarm: you are Lead. Delegate per the swarm rules; don't edit code yourself.";
+const NUDGE = 'Swarm: you are Lead — small work yourself, delegate large/parallel/risky work per the swarm rules.';
 // Same dir as lib.STATE_DIR; not required from lib.js because --no-board installs this file alone.
 const STATE_DIR = path.join(process.env.SWARM_HOME || path.join(os.homedir(), '.claude', 'swarm'), 'state');
 const marker = (sid) => path.join(STATE_DIR, `${String(sid).replace(/[^\w.-]/g, '_')}.lead-reminded`);

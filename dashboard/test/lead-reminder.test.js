@@ -60,8 +60,9 @@ test('prints nothing for other events, when disabled, or on garbage', () => {
   }
 });
 
-test('mentions coder-lite routing and the 3-failure escalation', () => {
+test('mentions lite mode, coder-lite routing and the 3-failure escalation', () => {
   const t = JSON.parse(run(prompt).stdout).hookSpecificOutput.additionalContext;
+  assert.match(t, /small work yourself/);
   assert.match(t, /coder-lite/);
   assert.match(t, /3 times/);
 });

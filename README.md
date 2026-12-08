@@ -1,8 +1,8 @@
 # claude-swarm — Bộ agent kiểu Agent Swarm cho Claude Code
 
-Mỗi yêu cầu bạn gõ vào Claude Code đều đi qua **Lead**. Lead tự chọn agent phù hợp và giao việc
-(coder, coder-lite, researcher, reviewer, tester, ux), kiểm tra lại kết quả rồi báo cho bạn. Bạn không cần gọi skill hay
-nhắc tên agent. Lead và các vai khó chạy Claude Opus 5.5; code đơn giản chạy Sonnet 5.5 (xem "Model & phân vai").
+Mỗi yêu cầu bạn gõ vào Claude Code đều đi qua **Lead**. Việc nhỏ (hỏi đáp, tra cứu, sửa code nhỏ) Lead tự làm như một
+phiên Claude Code bình thường; việc lớn, tách song song được hoặc rủi ro thì Lead giao cho agent phù hợp (coder, coder-lite,
+researcher, reviewer, tester, ux), kiểm tra lại kết quả rồi báo cho bạn. Bạn không cần gọi skill hay nhắc tên agent. Lead và các vai khó chạy Claude Opus 5.5; code đơn giản chạy Sonnet 5.5 (xem "Model & phân vai").
 
 Bên cạnh khung chat có pane **Swarm** với hai tab, tương tự dashboard agent-swarm:
 - **Agents**: Lead, Coder 1–3 (Coder 1 = `coder`, Coder 2–3 = `coder-lite`), Researcher, Reviewer 1–2, Tester, UX. Mỗi dòng có trạng thái (IDLE/BUSY), công suất (đang chạy / tối đa), model, số task, chi phí, lần cập nhật cuối và việc đang làm.
@@ -34,7 +34,7 @@ Tuỳ chọn khác:
 - Không đặt Lead làm agent mặc định: `node install.js --no-default-lead`. Khi đó bạn chạy Lead bằng `claude --agent lead`.
 - Không cài pane và log: `node install.js --no-board`.
 - Mỗi lần bạn gửi prompt, mọi phiên (kể cả phiên cũ được resume, có từ trước khi cài swarm) đều được nhắc rằng nó là
-  Lead và phải giao việc cho worker (đầy đủ ở prompt đầu tiên, sau đó một dòng). Tắt hẳn: `node install.js --no-lead-reminder`; tắt tạm: đặt biến môi trường
+  Lead và theo quy tắc tự làm việc nhỏ, giao việc lớn cho worker (đầy đủ ở prompt đầu tiên, sau đó một dòng). Tắt hẳn: `node install.js --no-lead-reminder`; tắt tạm: đặt biến môi trường
   `SWARM_LEAD_REMINDER=0`. `--no-default-lead` không tắt lời nhắc này.
 - Bản web của dashboard ở http://localhost:7777, tự khởi động cùng phiên. Có thể chạy tay bằng `node ~/.claude/swarm/app/server.js`.
 - Thanh trạng thái (tuỳ chọn): thêm vào `~/.claude/settings.json`:
@@ -44,22 +44,22 @@ Tuỳ chọn khác:
 
 | Yêu cầu | Lead giao cho |
 |---|---|
-| Hỏi về code, "X hoạt động thế nào", so sánh thư viện | `researcher` |
-| Sửa lỗi chưa rõ nguyên nhân | `researcher` tìm nguyên nhân, `coder` sửa, `tester` kiểm chứng |
-| Mọi thay đổi code (kể cả 1 dòng) | `coder-lite` nếu đơn giản, `coder` nếu khó; sau đó `reviewer`, rồi `tester` nếu hành vi thay đổi |
-| Tính năng lớn | `researcher`, viết plan, tối đa 2 `coder-lite` (+ 1 `coder` cho phần khó) song song trên các file tách biệt, 2 `reviewer` song song (standards + spec), `ux` nếu có UI, cuối cùng `tester` |
-| "Review PR/diff" | 2 `reviewer` song song (+ `ux` nếu có UI) |
-| "Test thử / kiểm tra chạy được không" | `tester` |
-| Câu hỏi nhanh không cần đọc repo | Lead tự trả lời |
+| Câu hỏi, giải thích, tra cứu file/symbol | Lead tự làm |
+| Sửa code nhỏ (1–2 file, rõ cần sửa gì, ≲ 50 dòng, không đụng vùng rủi ro) | Lead tự sửa và tự chạy test liên quan nếu nhanh |
+| Thay đổi lớn (nhiều file/phân hệ hoặc > ~50 dòng) | `coder-lite` nếu spec rõ, `coder` nếu khó/rủi ro (đồng thời, bảo mật, migration dữ liệu, chưa rõ nguyên nhân) |
+| Việc tách được thành nhiều phần độc lập | nhiều worker chạy song song trên các file tách biệt |
+| Lỗi chưa rõ nguyên nhân, nghiên cứu sâu codebase/web | `researcher` tìm nguyên nhân; sửa nhỏ thì Lead tự sửa |
+| "Review PR/diff", hoặc diff lớn/rủi ro | `reviewer` (2 song song nếu lớn: standards + spec; + `ux` nếu có UI) |
+| Kiểm chứng end-to-end mà Lead không tự kiểm tra nhanh được | `tester` |
 
-Lead không tự sửa code. Lead tự kiểm tra lại kết quả của worker, không merge khi CI chưa xanh hoặc chưa có người
+Lead tự làm việc nhỏ, chỉ giao việc khi đáng (mỗi worker khởi động "lạnh", tốn ngữ cảnh). Lead tự kiểm tra lại kết quả của worker, không merge khi CI chưa xanh hoặc chưa có người
 duyệt, và hỏi trước các thao tác không đảo ngược được.
 
 ## Model & phân vai
 
 | Vai | Model | Dùng cho |
 |---|---|---|
-| Lead | Opus 5.5 | điều phối, định tuyến, kiểm tra kết quả |
+| Lead | Opus 5.5 | tự làm việc nhỏ; điều phối, định tuyến, kiểm tra kết quả |
 | Coder 1 (`coder`) | Opus 5.5 | code khó: đồng thời, bảo mật, migration dữ liệu, thay đổi xuyên nhiều phần, chưa rõ nguyên nhân, hiệu năng; nhận việc leo thang từ Coder 2/3 |
 | Coder 2, 3 (`coder-lite`) | Sonnet 5.5 | code đơn giản, spec rõ: một phân hệ, nguyên nhân đã biết, khoảng ≤ 100 dòng |
 | Researcher, Reviewer, Tester, UX | Opus 5.5 cho việc khó; Sonnet cho việc đơn giản | nghiên cứu, review, kiểm chứng, UX |
@@ -72,12 +72,13 @@ kèm toàn bộ lịch sử (brief, diff, báo cáo của Tester). Coder 1 có t
 
 Mỗi worker khởi động "lạnh" và phải đọc lại file, nên số lần gọi agent là chi phí chính. Lead tuân theo:
 
+- **Tự làm việc nhỏ**: hỏi đáp, giải thích, tra cứu (Grep/Read hoặc agent `Explore`) và sửa code nhỏ (1–2 file, ≲ 50 dòng,
+  không rủi ro) Lead tự làm, không gọi subagent. Chỉ giao việc lớn, tách song song được, rủi ro, hoặc cần review/kiểm chứng độc lập.
+
 - **Model theo độ khó**: Researcher/Reviewer/Tester/UX chạy Sonnet (`model: "sonnet"`) cho việc đơn giản (review diff nhỏ,
   chạy bộ test có sẵn, tra cứu nhanh), Opus cho việc khó. Coder 1 vẫn là Opus, Coder 2/3 vẫn là Sonnet.
-- **Ít lần gọi agent hơn**: thay đổi rất nhỏ (tài liệu, comment, giá trị config, sửa hiển nhiên ≤ ~10 dòng) chỉ cần
-  `coder-lite`, Lead tự đọc diff, không review/test. Thay đổi nhỏ: một `reviewer` (cả hai trục), `tester` chỉ khi hành vi
-  đổi mà coder chưa chạy test bao phủ. Hai `reviewer` chỉ cho diff lớn/rủi ro. Tra cứu file/symbol đơn thuần: Lead tự
-  Grep/Read hoặc dùng agent `Explore`, không gọi `researcher`.
+- **Ít lần gọi agent hơn**: `reviewer` chỉ khi bạn yêu cầu hoặc diff lớn/rủi ro (hai `reviewer` cho diff lớn), `tester`
+  chỉ khi cần kiểm chứng end-to-end mà Lead không tự kiểm tra nhanh được.
 - **Dùng lại ngữ cảnh**: vòng sửa lỗi gửi lại cho đúng worker cũ bằng SendMessage; chỉ gọi worker mới khi leo thang
   `coder-lite` → `coder` hoặc worker cũ không còn.
 - **Brief gọn**: trỏ tới file/dòng/tài liệu bằng đường dẫn thay vì dán nội dung; spec nguyên văn nhưng không kèm cả lịch sử.
