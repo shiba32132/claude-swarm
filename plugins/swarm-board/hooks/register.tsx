@@ -237,9 +237,10 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'swarm-board' }, async $ => {
-    await $.ui.open({ id: PANE, title: TITLE })
+    const r = await $.ui.open({ id: PANE, title: TITLE })
     await refresh($)
-    return { text: 'Swarm pane opened.' }
+    // 0.1.5: say what the surface answered, so an empty pane can be told apart from an unplaced one
+    return { text: r.isPlaced ? 'Swarm pane opened (0.1.5).' : `Swarm pane not placed (0.1.5): ${r.reason}` }
   })
 
   on('ui.render', { component: 'Pane' }, async ($, e) => {
