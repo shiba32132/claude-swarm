@@ -157,3 +157,16 @@ test('buildState: an agent resumed via SendMessage (same agent id) stays one tas
   assert.strictEqual(workers.length, 1);
   assert.notStrictEqual(workers[0].status, 'running');
 });
+
+test('buildState: an agent resumed after it stopped is the same row; its cost is the latest cumulative cost', () => {
+  const T = 1_800_000_000_000;
+  const ev = [
+    { ts: T, ev: 'agent_start', sid: 's', aid: 'b1', type: 'coder' },
+    { ts: T + 10e3, ev: 'agent_stop', sid: 's', aid: 'b1', type: 'coder', last: 'done', cost: 40 },
+    { ts: T + 20e3, ev: 'agent_start', sid: 's', aid: 'b1', type: 'coder' },
+    { ts: T + 30e3, ev: 'agent_stop', sid: 's', aid: 'b1', type: 'coder', last: 'done', cost: 42 },
+  ];
+  const rows = lib.buildState(ev, T + 60e3, R).tasks.filter((t) => t.id === 'b1');
+  assert.strictEqual(rows.length, 1);
+  assert.strictEqual(rows[0].cost, 42);
+});

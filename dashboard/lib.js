@@ -248,7 +248,7 @@ function buildState(events = readEvents(), now = Date.now(), R = roster(), opts 
       dispatchQ.get(k).push(e);
     } else if (e.ev === 'agent_start') {
       const prev = byAgentId.get(e.aid);
-      if (prev && prev.status === 'running') { lastSeen.set(prev.agent, e.ts); continue; } // resumed via SendMessage: same task
+      if (prev) { Object.assign(prev, { status: 'running', end: null }); lastSeen.set(prev.agent, e.ts); continue; } // resumed via SendMessage: same task (agent_stop cost is cumulative)
       const d = takeDispatch(dispatchQ.get(`${e.sid}|${e.type}`), e.ts);
       const t = { id: e.aid, kind: 'worker', type: e.type, desc: d ? d.desc : e.type, brief: d && d.brief,
         status: 'running', start: e.ts, end: null, sid: e.sid, cwd: e.cwd, requestedBy: 'Lead', background: d && d.bg,
