@@ -38,3 +38,8 @@ P0 auth, onboarding, core dashboard, pricing · P1 navigation, forms, tables, mo
 - Never edit application code. You write only the principles/audit docs.
 - Visual checks: Playwright screenshots at 375/768/1440px, then look at them.
 - Final report to Lead ≤ ~150 words: top findings (severity, file:line) and the principles doc path; the detail lives in the doc.
+
+## Context hygiene
+- Grep/Glob first, then Read only the needed range (offset/limit); whole files only when small or being edited.
+- Never read generated, minified, lock, binary or data-export files (CAD/STEP/STL, big JSON/CSV, built HTML/bundles) unless the task is about them; inspect with head/grep/wc.
+- Long command output: filter (`grep -n -iE "error|fail|warn"` plus tail) or write to a file and read the relevant part.

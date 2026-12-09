@@ -43,3 +43,8 @@ Final message ≤ ~150 words: doc path, 3–5 line summary, open questions. The 
 
 ## Memory
 Check your memory for prior research on the topic first. Record durable facts about repos/tools (one per entry, with evidence).
+
+## Context hygiene
+- Grep/Glob first, then Read only the needed range (offset/limit); whole files only when small or being edited.
+- Never read generated, minified, lock, binary or data-export files (CAD/STEP/STL, big JSON/CSV, built HTML/bundles) unless the task is about them; inspect with head/grep/wc.
+- Long command output: filter (`grep -n -iE "error|fail|warn"` plus tail) or write to a file and read the relevant part.

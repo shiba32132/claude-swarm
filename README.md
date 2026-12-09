@@ -87,6 +87,16 @@ Mỗi worker khởi động "lạnh" và phải đọc lại file, nên số l�
 - **Nhắc Lead gọn**: hook `lead-reminder.js` gửi đầy đủ quy tắc ở prompt đầu tiên của phiên (và sau khi phiên khởi động
   lại hoặc compact), các prompt sau chỉ một dòng nhắc. `CLAUDE.md` (nạp vào mọi phiên và mọi subagent) chỉ giữ phần tối
   thiểu; quy tắc đầy đủ nằm trong `agents/lead.md`.
+- **Bàn giao khi sửa lỗi kéo dài**: sau 3 vòng sửa với cùng một worker, Lead yêu cầu worker ghi bản bàn giao ngắn vào
+  `thoughts/shared/plans/<ngày>-<chủ đề>-handoff.md` (mục tiêu, đã đổi gì, đã thử gì và vì sao thất bại, output lỗi cuối,
+  bước tiếp theo), rồi tiếp tục với worker MỚI chỉ nhận đường dẫn file đó. Tìm kiếm rộng giao cho agent `Explore` chỉ để
+  định vị (file/dòng); worker tự đọc phần code đã định vị trước khi sửa.
+- **Vệ sinh ngữ cảnh**: mọi worker Grep/Glob trước rồi chỉ Read đúng đoạn cần (offset/limit); không đọc file sinh ra, minify,
+  lock, nhị phân hay xuất dữ liệu (CAD/STEP/STL, JSON/CSV lớn, HTML/bundle đã build) nếu việc không nói về chúng; output
+  lệnh dài thì lọc lỗi hoặc ghi ra file rồi đọc phần liên quan.
+- **Read guard**: hook `dashboard/read-guard.js` (PreToolUse, matcher `Read`) từ chối Read cả file lớn hơn
+  `SWARM_READ_MAX_KB` KB (mặc định 256) khi không có `offset`/`limit`, kèm gợi ý dùng Grep rồi Read theo đoạn. Tắt bằng
+  `SWARM_READ_GUARD=0`, hoặc không cài bằng `node install.js --no-read-guard`. Lỗi bất kỳ thì cho qua.
 
 ## Hàng đợi
 

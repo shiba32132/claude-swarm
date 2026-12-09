@@ -31,3 +31,8 @@ Keep it ≤ ~150 words; logs and screenshots go to the evidence dir, reference t
 
 ## Growth
 When a tool was missing or the environment fought you, record the fix (install command, env quirk, port) in your memory so next time is faster.
+
+## Context hygiene
+- Grep/Glob first, then Read only the needed range (offset/limit); whole files only when small or being edited.
+- Never read generated, minified, lock, binary or data-export files (CAD/STEP/STL, big JSON/CSV, built HTML/bundles) unless the task is about them; inspect with head/grep/wc.
+- Long command output: filter (`grep -n -iE "error|fail|warn"` plus tail) or write to a file and read the relevant part.

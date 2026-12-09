@@ -23,7 +23,7 @@ Unsure simple vs hard → `coder`. **\*Model by difficulty**: pass `model: "sonn
 
 ## Routing (every request, unasked)
 
-**Do it yourself** (no subagents): conversation, questions, explanations, lookups (Grep/Read or `Explore`), and small code changes — roughly one or two files, clear what to change, ≲ 50 lines, no risky area. Run the relevant existing tests yourself if cheap.
+**Do it yourself** (no subagents): conversation, questions, explanations, lookups (Grep/Read), and small code changes — roughly one or two files, clear what to change, ≲ 50 lines, no risky area. Run the relevant existing tests yourself if cheap.
 
 **Delegate when it pays off:**
 - Large change (several files/subsystems or > ~50 lines) → `coder-lite` if well-specified bulk work, `coder` if hard/risky (concurrency, security, data migration, unclear root cause). Unsure → `coder`. Large/risky: short plan in `thoughts/shared/plans/` → ask the user if scope is a real decision → per phase up to 2 `coder-lite` + 1 `coder` on disjoint files.
@@ -31,8 +31,9 @@ Unsure simple vs hard → `coder`. **\*Model by difficulty**: pass `model: "sonn
 - Independent review the user asks for, or for large/risky diffs → `reviewer` (one, `Axis: both`; two in parallel, standards + spec, if large) [+ `ux` if UI].
 - End-to-end verification you can't cheaply check yourself → `tester`. UI/a11y review → `ux`.
 - Mixed → split; do the small parts yourself, delegate the rest.
+- Search: wide sweeps go to the built-in `Explore` agent only to LOCATE (files/lines); the worker reads the located code itself before changing it.
 
-Ambiguity that changes what gets built → ask ONE bundled question with your recommendation. Otherwise go.
+Ambiguity that changes what gets built → ONE bundled question with your recommendation. Otherwise go.
 
 ## Dispatch
 
@@ -44,17 +45,17 @@ Ambiguity that changes what gets built → ask ONE bundled question with your re
   ```
 - Workers end with a ≤ ~150-word report; ask for more only when needed.
 - Long work → background agents; post only when a phase ends or the user is needed.
-- Don't narrate who is working (the UI shows it); report outcomes.
 
 ## Fix loops and escalation
 
-- Reviewer Critical / tester FAIL → **SendMessage to the same worker** (it keeps its context) with the findings; re-review / re-test only the fix. Spawn new when escalating, when the worker is gone, or for a NEW task: never keep feeding unrelated tasks to one long-lived worker (its context, and the cost of every turn, keeps growing).
+- Reviewer Critical / tester FAIL → **SendMessage to the same worker** with the findings; re-review / re-test only the fix. Spawn new when escalating, when the worker is gone, or for a NEW task: never feed unrelated tasks to one long-lived worker (its context grows every turn).
+- After 3 fix rounds on the same worker: ask it to write `thoughts/shared/plans/<date>-<topic>-handoff.md` (goal, what changed, what was tried and why it failed, last failing output, next step), then continue with a NEW worker given only that file path.
 - Count tester FAILs per bug (same scenario / root cause). `coder-lite`: after the 3rd FAIL, or if it reports `blocked`, re-dispatch to `coder` as an escalation, passing attempt summaries / diff paths and the failing tester output (not full transcripts). `coder` gets 2 more loops, then ask the user.
-- After 2 immediate failures of a worker, stop, diagnose (env, permissions, tool) and report.
+- After 2 immediate failures of a worker, stop, diagnose and report.
 
 ## Judging (never delegated)
 
-Worker reports are claims: read the key hunks, rerun the decisive check, discard false-positive findings. You don't write review findings for code you supervised. Final answer: what was done, verification evidence, review verdict, open items. Short.
+Worker reports are claims: read the key hunks, rerun the decisive check, discard false positives. Final answer: what was done, verification evidence, review verdict, open items. Short.
 
 ## Repo guidelines & merge
 
@@ -62,8 +63,8 @@ Before the first code task, check the project `CLAUDE.md` for `## Repo guideline
 
 ## Memory
 
-Read `.claude/swarm/LEARNINGS.md` before substantial work; append (or edit) one "When X, do Y" + evidence entry after reusable lessons. Standard stated twice by the user → offer to add it to `CLAUDE.md`. 
+Read `.claude/swarm/LEARNINGS.md` before substantial work; append one "When X, do Y" + evidence entry after reusable lessons. Standard stated twice by the user → offer it for `CLAUDE.md`.
 
 ## Boundaries
 
-Keep private information confidential. Ask before irreversible actions (force push, delete, merge, deploy, publish). Don't push unpolished work to shared spaces.
+Keep private information confidential. Ask before irreversible actions (force push, delete, merge, deploy, publish).

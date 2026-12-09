@@ -11,6 +11,7 @@
 //   node install.js --no-default-lead   don't make Lead the default agent
 //   node install.js --no-board          don't install the hook, pane and dashboard
 //   node install.js --no-lead-reminder  don't remind every session (incl. resumed old ones) that it is Lead
+//   node install.js --no-read-guard     don't install the hook that denies whole-file Reads of big files
 //   SWARM_SKIP_PLUGIN=1 node install.js don't call `claude plugin ...` (dry runs, CI)
 'use strict';
 const fs = require('fs');
@@ -20,7 +21,7 @@ const { spawnSync } = require('child_process');
 
 const die = (msg) => { console.error(msg); process.exit(1); };
 const SRC = __dirname;
-let DEFAULT_LEAD = true, BOARD = true, REMINDER = true, ROOT = '';
+let DEFAULT_LEAD = true, BOARD = true, REMINDER = true, READ_GUARD = true, ROOT = '';
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
@@ -28,6 +29,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--no-default-lead') DEFAULT_LEAD = false;
   else if (a === '--no-board') BOARD = false;
   else if (a === '--no-lead-reminder') REMINDER = false;
+  else if (a === '--no-read-guard') READ_GUARD = false;
   else die(`unknown option: ${a}`);
 }
 if (Number(process.versions.node.split('.')[0]) < 18) die(`Node.js >= 18 is required (found ${process.version})`);
@@ -66,6 +68,10 @@ if (BOARD) {
 if (REMINDER) {
   fs.mkdirSync(APP, { recursive: true });
   fs.copyFileSync(path.join(SRC, 'dashboard', 'lead-reminder.js'), path.join(APP, 'lead-reminder.js'));
+}
+if (READ_GUARD) {
+  fs.mkdirSync(APP, { recursive: true });
+  fs.copyFileSync(path.join(SRC, 'dashboard', 'read-guard.js'), path.join(APP, 'read-guard.js'));
 }
 
 // 3) Shared conventions block in CLAUDE.md (only the marked block is replaced).
@@ -111,6 +117,7 @@ if (BOARD) {
   ['Stop', 'SubagentStart', 'SubagentStop', 'SessionEnd'].forEach((e) => set(e, null, ['hook.js'], [['hook.js', 10]]));
   set('PreToolUse', 'Agent|Task', ['hook.js'], [['hook.js', 1900]]); // may wait in the swarm queue (SWARM_QUEUE_MAX_WAIT_S, default 1800)
 }
+set('PreToolUse', 'Read', ['read-guard.js'], READ_GUARD ? [['read-guard.js', 10]] : []); // always managed so --no-read-guard removes it
 if (!Object.keys(s.hooks).length) delete s.hooks;
 try {
   fs.mkdirSync(path.dirname(settingsPath), { recursive: true });

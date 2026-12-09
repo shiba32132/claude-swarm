@@ -104,7 +104,7 @@ test('install.js registers the reminder once, next to hook.js, and keeps foreign
   assert.deepEqual(cmds(s1, 'SessionStart'), ['hook.js']);
   const home2 = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-inst-'));
   const s2 = install(home2, '--no-board');
-  assert.deepEqual(Object.keys(s2.hooks), ['UserPromptSubmit', 'SessionStart']);
+  assert.deepEqual(Object.keys(s2.hooks), ['UserPromptSubmit', 'SessionStart', 'PreToolUse']);
   assert.deepEqual(cmds(s2, 'UserPromptSubmit'), ['lead-reminder.js']);
   assert.deepEqual(cmds(s2, 'SessionStart'), ['lead-reminder.js']);
 });
@@ -118,8 +118,8 @@ test('install.js run twice gives identical settings and installs the files', () 
   assert.equal(read(), first);
   const s = JSON.parse(first);
   assert.equal(s.agent, 'lead');
-  for (const ev of ['SessionStart', 'Stop', 'SubagentStart', 'SubagentStop', 'SessionEnd', 'PreToolUse']) assert.equal(s.hooks[ev].length, 1, ev);
-  assert.equal(s.hooks.PreToolUse[0].matcher, 'Agent|Task');
+  for (const ev of ['SessionStart', 'Stop', 'SubagentStart', 'SubagentStop', 'SessionEnd']) assert.equal(s.hooks[ev].length, 1, ev);
+  assert.deepEqual(s.hooks.PreToolUse.map((g) => g.matcher), ['Agent|Task', 'Read']);
   for (const g of Object.values(s.hooks).flat()) for (const h of g.hooks) assert.ok(!h.command.includes('\\'), h.command);
   for (const f of ['agents/lead.md', 'skills', 'swarm/app/hook.js', 'swarm/app/server.js', 'swarm/marketplace/.claude-plugin/marketplace.json', 'CLAUDE.md']) {
     assert.ok(fs.existsSync(path.join(home, '.claude', f)), f);
@@ -148,7 +148,7 @@ test('install.js on win32 pins the absolute node path and replaces old `node "..
     const all = Object.values(s.hooks).flatMap((g) => g.flatMap((x) => x.hooks.map((h) => h.command)));
     const mine = all.filter((c) => /swarm\/app\//.test(c));
     assert.ok(mine.length >= 2 && mine.every((c) => c.startsWith(`"${process.execPath.split(path.sep).join('/')}" "`)), mine.join('\n'));
-    assert.equal(mine.length, 9); // same hook count as a plain-node install: no duplicates
+    assert.equal(mine.length, 10); // same hook count as a plain-node install: no duplicates
     assert.equal(s.hooks.UserPromptSubmit.flatMap((g) => g.hooks).length, 2);
   } finally { install.env = {}; }
 });
@@ -158,7 +158,7 @@ test('install.sh wrapper forwards flags to install.js', { skip: process.platform
   const r = spawnSync('bash', [path.join(ROOT, 'install.sh'), '--no-board'], { env: { ...process.env, HOME: home, SWARM_SKIP_PLUGIN: '1' }, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const s = JSON.parse(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8'));
-  assert.deepEqual(Object.keys(s.hooks), ['UserPromptSubmit', 'SessionStart']);
+  assert.deepEqual(Object.keys(s.hooks), ['UserPromptSubmit', 'SessionStart', 'PreToolUse']);
   assert.ok(!fs.existsSync(path.join(home, '.claude', 'swarm', 'app', 'hook.js')));
 });
 
