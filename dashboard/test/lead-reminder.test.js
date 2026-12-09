@@ -165,7 +165,7 @@ test('install.js replaces Windows-style (backslash) hook paths instead of duplic
   assert.equal(s.hooks.Stop[0].hooks.length, 1);
 });
 
-test('install.js on win32 pins the absolute node path and replaces old `node "..."` hooks', () => {
+test('install.js on win32 pins the absolute node path, unquoted (cmd /c strips quotes), and replaces old hooks', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-inst-'));
   install(home); // plain `node` form first
   install.env = { SWARM_TEST_PLATFORM: 'win32' };
@@ -174,7 +174,7 @@ test('install.js on win32 pins the absolute node path and replaces old `node "..
     const s = install(home);
     const all = Object.values(s.hooks).flatMap((g) => g.flatMap((x) => x.hooks.map((h) => h.command)));
     const mine = all.filter((c) => /swarm\/app\//.test(c));
-    assert.ok(mine.length >= 2 && mine.every((c) => c.startsWith(`"${process.execPath.split(path.sep).join('/')}" "`)), mine.join('\n'));
+    assert.ok(mine.length >= 2 && mine.every((c) => c.startsWith(`${process.execPath.split(path.sep).join('/')} `) && !c.includes('"')), mine.join('\n'));
     assert.equal(mine.length, 10); // same hook count as a plain-node install: no duplicates
     assert.equal(s.hooks.UserPromptSubmit.flatMap((g) => g.hooks).length, 2);
   } finally { install.env = {}; }
