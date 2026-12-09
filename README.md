@@ -77,6 +77,7 @@ Mỗi worker khởi động "lạnh" và phải đọc lại file, nên số l�
 
 - **Model theo độ khó**: Researcher/Reviewer/Tester/UX chạy Sonnet (`model: "sonnet"`) cho việc đơn giản (review diff nhỏ,
   chạy bộ test có sẵn, tra cứu nhanh), Opus cho việc khó. Coder 1 vẫn là Opus, Coder 2/3 vẫn là Sonnet.
+- **Gợi ý handoff khi session dài**: hook nhắc Lead đề nghị viết handoff (skill `handoff`) rồi tiếp tục ở session mới khi transcript ≥ `SWARM_HANDOFF_KB` (mặc định 1500 KB) hoặc ≥ `SWARM_HANDOFF_PROMPTS` (mặc định 40) prompt; tối đa 1 lần/15 prompt, tắt bằng `SWARM_HANDOFF=0`.
 - **Ít lần gọi agent hơn**: `reviewer` chỉ khi bạn yêu cầu hoặc diff lớn/rủi ro (hai `reviewer` cho diff lớn), `tester`
   chỉ khi cần kiểm chứng end-to-end mà Lead không tự kiểm tra nhanh được.
 - **Dùng lại ngữ cảnh**: vòng sửa lỗi gửi lại cho đúng worker cũ bằng SendMessage; chỉ gọi worker mới khi leo thang

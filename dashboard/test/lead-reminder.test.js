@@ -76,6 +76,33 @@ test('agent_type: reminds for lead or absent, silent for any other explicit agen
   assert.match(run(prompt).stdout, /you are Lead/);
 });
 
+test('long session: suggests a handoff once per 15 prompts; off when small, disabled, or after SessionStart', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-rem-'));
+  const big = path.join(home, 'big.jsonl');
+  const small = path.join(home, 'small.jsonl');
+  fs.writeFileSync(big, 'x'.repeat(2048));
+  fs.writeFileSync(small, 'x');
+  const P = (tp) => JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 'long', prompt: 'x', transcript_path: tp });
+  const has = (r) => /This session is long/.test(context(r));
+  const env = { SWARM_HOME: home, SWARM_HANDOFF_KB: '1' };
+  assert.ok(has(run(P(big), env)));
+  assert.match(context(run(P(big), env)), /you are Lead/); // not the suggestion this time
+  assert.ok(!has(run(P(big), env)));
+  for (let i = 0; i < 12; i++) assert.ok(!has(run(P(big), env)), String(i));
+  assert.ok(has(run(P(big), env))); // 16th prompt: 15 after the first suggestion
+  // small transcript, few prompts
+  assert.ok(!has(run(P(small), { SWARM_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-rem-')), SWARM_HANDOFF_KB: '1' })));
+  // disabled
+  assert.ok(!has(run(P(big), { SWARM_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-rem-')), SWARM_HANDOFF_KB: '1', SWARM_HANDOFF: '0' })));
+  // prompt-count threshold, and SessionStart resets the counter
+  const env2 = { SWARM_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-rem-')), SWARM_HANDOFF_PROMPTS: '3' };
+  assert.ok(!has(run(P(small), env2)));
+  assert.ok(!has(run(P(small), env2)));
+  assert.ok(has(run(P(small), env2)));
+  run(JSON.stringify({ hook_event_name: 'SessionStart', session_id: 'long', source: 'compact' }), env2);
+  assert.ok(!has(run(P(small), env2)));
+});
+
 function install(home, ...args) {
   const r = spawnSync(process.execPath, [path.join(ROOT, 'install.js'), ...args], { env: { ...process.env, ...install.env, HOME: home, USERPROFILE: home, SWARM_SKIP_PLUGIN: '1' }, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);

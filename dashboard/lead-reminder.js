@@ -4,7 +4,9 @@
 // whose system prompt predates the swarm, following the Lead rules.
 // The full reminder goes out on the first prompt after the session (re)starts or compacts; later prompts
 // get a one-line nudge. A per-session marker file tracks this; the SessionStart hook deletes it.
-// Disable with SWARM_LEAD_REMINDER=0. Never fails the prompt.
+// The marker holds JSON {n, lastSuggest}: n counts prompts. When the transcript is >= SWARM_HANDOFF_KB (default 1500)
+// or n >= SWARM_HANDOFF_PROMPTS (default 40), a handoff is suggested (at most once per 15 prompts).
+// Disable with SWARM_LEAD_REMINDER=0 (all) or SWARM_HANDOFF=0 (only the handoff suggestion). Never fails the prompt.
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -40,10 +42,24 @@ process.stdin.on('end', () => {
     let text = REMINDER;
     if (h.session_id) {
       const m = marker(h.session_id);
-      if (fs.existsSync(m)) text = NUDGE;
-      else {
-        try { fs.mkdirSync(STATE_DIR, { recursive: true }); fs.writeFileSync(m, ''); } catch { /* full reminder again next time */ }
+      let st = null;
+      try { st = JSON.parse(fs.readFileSync(m, 'utf8')); } catch { /* missing or old empty marker */ }
+      if (fs.existsSync(m)) {
+        text = NUDGE;
+        if (!st || typeof st !== 'object') st = { n: 0 };
+      } else st = { n: 0 };
+      st.n = (Number(st.n) || 0) + 1;
+      if (process.env.SWARM_HANDOFF !== '0') {
+        let kb = 0;
+        try { kb = Math.round(fs.statSync(h.transcript_path).size / 1024); } catch { /* not long */ }
+        const maxKb = Number(process.env.SWARM_HANDOFF_KB) || 1500;
+        const maxN = Number(process.env.SWARM_HANDOFF_PROMPTS) || 40;
+        if ((kb >= maxKb || st.n >= maxN) && !(st.lastSuggest && st.n - st.lastSuggest < 15)) {
+          text += ` This session is long (~${kb} KB transcript, ${st.n} prompts). At a natural break (after finishing the current request, never mid-task), offer the user in one short line to write a handoff (skill \`handoff\`, into thoughts/shared/plans/) and continue in a new session; don't do it unless they agree.`;
+          st.lastSuggest = st.n;
+        }
       }
+      try { fs.mkdirSync(STATE_DIR, { recursive: true }); fs.writeFileSync(m, JSON.stringify(st)); } catch { /* full reminder again next time */ }
     }
     fs.writeSync(1, JSON.stringify({
       hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: text },

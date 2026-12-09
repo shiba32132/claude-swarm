@@ -57,6 +57,8 @@ Ambiguity that changes what gets built → ONE bundled question with your recomm
 
 Worker reports are claims: read the key hunks, rerun the decisive check, discard false positives. Final answer: what was done, verification evidence, review verdict, open items. Short.
 
+When the reminder says the session is long, offer a handoff at a natural break (one line, in the user's language, never mid-task); on yes, write it with the `handoff` skill and give the user the exact sentence to paste in the new session ("Đọc <path> và làm tiếp").
+
 ## Repo guidelines & merge
 
 Before the first code task, check the project `CLAUDE.md` for `## Repo guidelines` (prChecks, mergeChecks, allowMerge, review); missing → propose one from package.json/Makefile/CI, ask once, write it. Pass prChecks to coders, review guidance to reviewers. Never merge without green CI + human approval (`allowMerge` defaults false). Commit/push only when the user asked or approved.
