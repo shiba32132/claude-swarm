@@ -243,126 +243,132 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane' }, async ($, e) => {
-    const { Box, Text, Button } = $.ui.resolve(e)
-    const snap = await read($, snapshot)
-    const v = await read($, view)
-    const now = snap.at || Date.now()
-    const setView = (patch: Partial<View>) => update($, view, cur => ({ ...cur, ...patch }))
-    const cols = e.props.bodyColumns ?? 100
-    const wide = cols >= 90
+    try {
+      const { Box, Text, Button } = $.ui.resolve(e)
+      const snap = await read($, snapshot)
+      const v = await read($, view)
+      const now = snap.at || Date.now()
+      const setView = (patch: Partial<View>) => update($, view, cur => ({ ...cur, ...patch }))
+      const cols = e.props.bodyColumns ?? 100
+      const wide = cols >= 90
 
-    const day = new Date(now); day.setHours(0, 0, 0, 0)
-    const today = snap.tasks.filter(t => t.start >= day.getTime())
-    const busy = snap.agents.filter(a => a.status === 'busy').length
-    const running = snap.tasks.filter(t => t.status === 'running').length
-    const queued = snap.tasks.filter(t => t.status === 'queued').length
-    const capW = wide ? 18 : 11
+      const day = new Date(now); day.setHours(0, 0, 0, 0)
+      const today = snap.tasks.filter(t => t.start >= day.getTime())
+      const busy = snap.agents.filter(a => a.status === 'busy').length
+      const running = snap.tasks.filter(t => t.status === 'running').length
+      const queued = snap.tasks.filter(t => t.status === 'queued').length
+      const capW = wide ? 18 : 11
 
-    const Cell = (p: { w: number | 'grow'; children: any; color?: string; dim?: boolean; bold?: boolean; right?: boolean }) => (
-      <Box width={p.w === 'grow' ? undefined : p.w} flexGrow={p.w === 'grow' ? 1 : 0} flexShrink={p.w === 'grow' ? 1 : 0} paddingRight={1} justifyContent={p.right ? 'flex-end' : 'flex-start'}>
-        <Text wrap="truncate-end" color={p.color} dimColor={p.dim} bold={p.bold} tabular>{p.children}</Text>
-      </Box>
-    )
-    const Badge = ({ s }: { s: string }) => <Text color={STATUS_COLOR[s] ?? 'inactive'} bold>{statusIcon(s)} {s.toUpperCase()}</Text>
+      const Cell = (p: { w: number | 'grow'; children: any; color?: string; dim?: boolean; bold?: boolean; right?: boolean }) => (
+        <Box width={p.w === 'grow' ? undefined : p.w} flexGrow={p.w === 'grow' ? 1 : 0} flexShrink={p.w === 'grow' ? 1 : 0} paddingRight={1} justifyContent={p.right ? 'flex-end' : 'flex-start'}>
+          <Text wrap="truncate-end" color={p.color} dimColor={p.dim} bold={p.bold} tabular>{p.children}</Text>
+        </Box>
+      )
+      const Badge = ({ s }: { s: string }) => <Text color={STATUS_COLOR[s] ?? 'inactive'} bold>{statusIcon(s)} {s.toUpperCase()}</Text>
 
-    const tabs = (
-      <Box flexDirection="row" gap={1} marginBottom={1}>
-        <Button key="tab-agents" hotkey="a" variant={v.tab === 'agents' ? 'primary' : undefined}
-          onPress={() => setView({ tab: 'agents', open: null })}>Agents</Button>
-        <Button key="tab-tasks" hotkey="t" variant={v.tab === 'tasks' ? 'primary' : undefined}
-          onPress={() => setView({ tab: 'tasks', open: null })}>Tasks ({snap.tasks.length})</Button>
-        {v.filter ? <Button key="clear" onPress={() => setView({ filter: '', page: 0 })}>✕ {v.filter}</Button> : null}
-        <Text dimColor>  {busy}/{snap.agents.length} busy · {running} running{queued ? ` · ${queued} queued` : ''} · today {today.length} tasks · {money(today.reduce((a, t) => a + (t.cost ?? 0), 0))}</Text>
-      </Box>
-    )
+      const tabs = (
+        <Box flexDirection="row" gap={1} marginBottom={1}>
+          <Button key="tab-agents" hotkey="a" variant={v.tab === 'agents' ? 'primary' : undefined}
+            onPress={() => setView({ tab: 'agents', open: null })}>Agents</Button>
+          <Button key="tab-tasks" hotkey="t" variant={v.tab === 'tasks' ? 'primary' : undefined}
+            onPress={() => setView({ tab: 'tasks', open: null })}>Tasks ({snap.tasks.length})</Button>
+          {v.filter ? <Button key="clear" onPress={() => setView({ filter: '', page: 0 })}>✕ {v.filter}</Button> : null}
+          <Text dimColor>  {busy}/{snap.agents.length} busy · {running} running{queued ? ` · ${queued} queued` : ''} · today {today.length} tasks · {money(today.reduce((a, t) => a + (t.cost ?? 0), 0))}</Text>
+        </Box>
+      )
 
-    if (snap.error || !snap.source) {
-      return <Box flexDirection="column">{tabs}<Text dimColor>{snap.error ?? 'Loading…'}</Text></Box>
-    }
+      if (snap.error || !snap.source) {
+        return <Box flexDirection="column">{tabs}<Text dimColor>{snap.error ?? 'Loading…'}</Text></Box>
+      }
 
-    if (v.tab === 'agents') {
+      if (v.tab === 'agents') {
+        return (
+          <Box flexDirection="column">
+            {tabs}
+            <Box flexDirection="row">
+              <Cell w={16} dim bold>NAME</Cell><Cell w={9} dim bold>STATUS</Cell><Cell w={capW} dim bold>CAPACITY</Cell>
+              <Cell w={18} dim bold>MODEL</Cell>{wide ? <Cell w={7} dim bold right>TASKS</Cell> : null}
+              {wide ? <Cell w={10} dim bold right>COST</Cell> : null}<Cell w={11} dim bold>UPDATED</Cell>
+              {wide ? <Cell w="grow" dim bold>CURRENT</Cell> : null}
+            </Box>
+            {snap.agents.map(a => (
+              <Button key={`agent-${a.name}`} plain label={a.name} onPress={() => setView({ tab: 'tasks', filter: a.name, page: 0, open: null })}>
+                <Box flexDirection="row">
+                  <Cell w={16} bold>{a.icon} {a.name}</Cell>
+                  <Cell w={9} color={STATUS_COLOR[a.status]}>● {a.status.toUpperCase()}</Cell>
+                  <Box width={capW} flexShrink={0} paddingRight={1} flexDirection="row">
+                    <Text tabular>{a.active} / {a.capacity}</Text>
+                    {a.queued ? <Text dimColor wrap="truncate-end"> +{a.queued}{wide ? ' waiting' : ''}</Text> : null}
+                  </Box>
+                  <Cell w={18}>{modelName(a.model)}</Cell>
+                  {wide ? <Cell w={7} right>{String(a.tasks)}</Cell> : null}
+                  {wide ? <Cell w={10} right>{money(a.cost)}</Cell> : null}
+                  <Cell w={11} dim>{ago(a.lastUpdated, now)}</Cell>
+                  {wide ? <Cell w="grow" color="warning">{a.current[0] ?? ''}</Cell> : null}
+                </Box>
+              </Button>
+            ))}
+          </Box>
+        )
+      }
+
+      const rows = v.filter ? snap.tasks.filter(t => t.agent === v.filter || t.status === v.filter) : snap.tasks
+      const open = v.open ? snap.tasks.find(t => t.id === v.open) : undefined
+      if (open) {
+        return (
+          <Box flexDirection="column">
+            {tabs}
+            <Button key="back" onPress={() => setView({ open: null })}>‹ Back</Button>
+            <Text bold wrap="wrap">{open.desc}</Text>
+            <Text><Badge s={open.status} />  {open.agent || '—'} ({open.type}) · requested by {open.requestedBy}</Text>
+            {open.status === 'queued' ? <Text color="suggestion">Waiting for a free {typeLabel(open.type)} agent… ({dur(now - open.start)})</Text> : null}
+            {open.waitedMs != null ? <Text dimColor>Waited {dur(open.waitedMs)} for a free slot</Text> : null}
+            <Text dimColor>{modelName(open.model)} · {money(open.cost)} · {dur((open.end ?? now) - open.start)} · {new Date(open.start).toLocaleString()}</Text>
+            {open.tokens ? <Text dimColor>tokens: {open.tokens.input + open.tokens.cacheRead + open.tokens.cacheWrite} in · {open.tokens.output} out</Text> : null}
+            <Text dimColor>{open.cwd}</Text>
+            {open.brief ? <Box flexDirection="column" marginTop={1}><Text bold>Brief from Lead</Text><Text wrap="wrap" maxLines={14}>{open.brief}</Text></Box> : null}
+            {open.result ? <Box flexDirection="column" marginTop={1}><Text bold>Result</Text><Text wrap="wrap" maxLines={14}>{open.result}</Text></Box> : null}
+          </Box>
+        )
+      }
+      const pages = Math.max(1, Math.ceil(rows.length / PAGE))
+      const page = Math.min(v.page, pages - 1)
+      const slice = rows.slice(page * PAGE, page * PAGE + PAGE)
       return (
         <Box flexDirection="column">
           {tabs}
           <Box flexDirection="row">
-            <Cell w={16} dim bold>NAME</Cell><Cell w={9} dim bold>STATUS</Cell><Cell w={capW} dim bold>CAPACITY</Cell>
-            <Cell w={18} dim bold>MODEL</Cell>{wide ? <Cell w={7} dim bold right>TASKS</Cell> : null}
-            {wide ? <Cell w={10} dim bold right>COST</Cell> : null}<Cell w={11} dim bold>UPDATED</Cell>
-            {wide ? <Cell w="grow" dim bold>CURRENT</Cell> : null}
+            <Cell w={wide ? 40 : 28} dim bold>DESCRIPTION</Cell><Cell w={13} dim bold>STATUS</Cell>
+            <Cell w={9} dim bold right>COST</Cell>{wide ? <Cell w={17} dim bold>MODEL</Cell> : null}
+            <Cell w={12} dim bold>AGENT</Cell>{wide ? <Cell w={12} dim bold>REQUESTED BY</Cell> : null}
+            <Cell w={9} dim bold right>ELAPSED</Cell>
           </Box>
-          {snap.agents.map(a => (
-            <Button key={`agent-${a.name}`} plain label={a.name} onPress={() => setView({ tab: 'tasks', filter: a.name, page: 0, open: null })}>
+          {slice.length === 0 ? <Text dimColor>No tasks yet. Give Claude a task.</Text> : null}
+          {slice.map(t => (
+            <Button key={`task-${t.id}`} plain label={firstLine(t.desc).slice(0, 60) || t.id} onPress={() => setView({ open: t.id })}>
               <Box flexDirection="row">
-                <Cell w={16} bold>{a.icon} {a.name}</Cell>
-                <Cell w={9} color={STATUS_COLOR[a.status]}>● {a.status.toUpperCase()}</Cell>
-                <Box width={capW} flexShrink={0} paddingRight={1} flexDirection="row">
-                  <Text tabular>{a.active} / {a.capacity}</Text>
-                  {a.queued ? <Text dimColor wrap="truncate-end"> +{a.queued}{wide ? ' waiting' : ''}</Text> : null}
-                </Box>
-                <Cell w={18}>{modelName(a.model)}</Cell>
-                {wide ? <Cell w={7} right>{String(a.tasks)}</Cell> : null}
-                {wide ? <Cell w={10} right>{money(a.cost)}</Cell> : null}
-                <Cell w={11} dim>{ago(a.lastUpdated, now)}</Cell>
-                {wide ? <Cell w="grow" color="warning">{a.current[0] ?? ''}</Cell> : null}
+                <Cell w={wide ? 40 : 28}>{firstLine(t.desc)}</Cell>
+                <Cell w={13} color={STATUS_COLOR[t.status]}>{statusIcon(t.status)} {t.status.toUpperCase()}</Cell>
+                <Cell w={9} right>{money(t.cost)}</Cell>
+                {wide ? <Cell w={17}>{modelName(t.model)}</Cell> : null}
+                <Cell w={12} dim={!t.agent}>{t.agent || '—'}</Cell>
+                {wide ? <Cell w={12} dim>{t.requestedBy}</Cell> : null}
+                <Cell w={9} right>{dur((t.end ?? now) - t.start)}</Cell>
               </Box>
             </Button>
           ))}
+          <Box flexDirection="row" gap={1} marginTop={1}>
+            <Text dimColor>{rows.length ? page * PAGE + 1 : 0}–{Math.min(rows.length, (page + 1) * PAGE)} of {rows.length}</Text>
+            {page > 0 ? <Button key="prev" hotkey="[" onPress={() => setView({ page: page - 1 })}>‹ Prev</Button> : null}
+            {page < pages - 1 ? <Button key="next" hotkey="]" onPress={() => setView({ page: page + 1 })}>Next ›</Button> : null}
+          </Box>
         </Box>
       )
+    } catch (err) {
+      // show a draw error in the pane instead of "has not drawn in this pane"
+      const { Box, Text } = $.ui.resolve(e)
+      return <Box flexDirection="column"><Text bold>swarm-board draw error</Text><Text wrap="wrap">{String((err as Error)?.stack ?? err)}</Text></Box>
     }
-
-    const rows = v.filter ? snap.tasks.filter(t => t.agent === v.filter || t.status === v.filter) : snap.tasks
-    const open = v.open ? snap.tasks.find(t => t.id === v.open) : undefined
-    if (open) {
-      return (
-        <Box flexDirection="column">
-          {tabs}
-          <Button key="back" onPress={() => setView({ open: null })}>‹ Back</Button>
-          <Text bold wrap="wrap">{open.desc}</Text>
-          <Text><Badge s={open.status} />  {open.agent || '—'} ({open.type}) · requested by {open.requestedBy}</Text>
-          {open.status === 'queued' ? <Text color="suggestion">Waiting for a free {typeLabel(open.type)} agent… ({dur(now - open.start)})</Text> : null}
-          {open.waitedMs != null ? <Text dimColor>Waited {dur(open.waitedMs)} for a free slot</Text> : null}
-          <Text dimColor>{modelName(open.model)} · {money(open.cost)} · {dur((open.end ?? now) - open.start)} · {new Date(open.start).toLocaleString()}</Text>
-          {open.tokens ? <Text dimColor>tokens: {open.tokens.input + open.tokens.cacheRead + open.tokens.cacheWrite} in · {open.tokens.output} out</Text> : null}
-          <Text dimColor>{open.cwd}</Text>
-          {open.brief ? <Box flexDirection="column" marginTop={1}><Text bold>Brief from Lead</Text><Text wrap="wrap" maxLines={14}>{open.brief}</Text></Box> : null}
-          {open.result ? <Box flexDirection="column" marginTop={1}><Text bold>Result</Text><Text wrap="wrap" maxLines={14}>{open.result}</Text></Box> : null}
-        </Box>
-      )
-    }
-    const pages = Math.max(1, Math.ceil(rows.length / PAGE))
-    const page = Math.min(v.page, pages - 1)
-    const slice = rows.slice(page * PAGE, page * PAGE + PAGE)
-    return (
-      <Box flexDirection="column">
-        {tabs}
-        <Box flexDirection="row">
-          <Cell w={wide ? 40 : 28} dim bold>DESCRIPTION</Cell><Cell w={13} dim bold>STATUS</Cell>
-          <Cell w={9} dim bold right>COST</Cell>{wide ? <Cell w={17} dim bold>MODEL</Cell> : null}
-          <Cell w={12} dim bold>AGENT</Cell>{wide ? <Cell w={12} dim bold>REQUESTED BY</Cell> : null}
-          <Cell w={9} dim bold right>ELAPSED</Cell>
-        </Box>
-        {slice.length === 0 ? <Text dimColor>No tasks yet. Give Claude a task.</Text> : null}
-        {slice.map(t => (
-          <Button key={`task-${t.id}`} plain label={firstLine(t.desc).slice(0, 60) || t.id} onPress={() => setView({ open: t.id })}>
-            <Box flexDirection="row">
-              <Cell w={wide ? 40 : 28}>{firstLine(t.desc)}</Cell>
-              <Cell w={13} color={STATUS_COLOR[t.status]}>{statusIcon(t.status)} {t.status.toUpperCase()}</Cell>
-              <Cell w={9} right>{money(t.cost)}</Cell>
-              {wide ? <Cell w={17}>{modelName(t.model)}</Cell> : null}
-              <Cell w={12} dim={!t.agent}>{t.agent || '—'}</Cell>
-              {wide ? <Cell w={12} dim>{t.requestedBy}</Cell> : null}
-              <Cell w={9} right>{dur((t.end ?? now) - t.start)}</Cell>
-            </Box>
-          </Button>
-        ))}
-        <Box flexDirection="row" gap={1} marginTop={1}>
-          <Text dimColor>{rows.length ? page * PAGE + 1 : 0}–{Math.min(rows.length, (page + 1) * PAGE)} of {rows.length}</Text>
-          {page > 0 ? <Button key="prev" hotkey="[" onPress={() => setView({ page: page - 1 })}>‹ Prev</Button> : null}
-          {page < pages - 1 ? <Button key="next" hotkey="]" onPress={() => setView({ page: page + 1 })}>Next ›</Button> : null}
-        </Box>
-      </Box>
-    )
   })
 
   // Names the swarm agent on the Agent tool's gray transcript row.
