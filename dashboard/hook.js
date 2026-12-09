@@ -167,6 +167,8 @@ function handle(h) {
     case 'SessionStart':
       if (process.env.SWARM_DASH_AUTOSTART !== '0') startDetached('server.js'); // exits by itself if the port is taken
       startDetached('update.js'); // self-update, at most once per 6 h
+      // A resumed session is a new process: agents of its previous process are gone (their stop never logged).
+      if (h.source === 'resume') lib.append({ ev: 'session_end', ...base, reason: 'resumed' });
       break;
     case 'UserPromptSubmit': {
       const ts = Date.now();
