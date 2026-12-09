@@ -31,7 +31,7 @@ Sau đó **mở lại Claude Code**. Pane Swarm tự mở cạnh khung chat; n�
 
 Tuỳ chọn khác:
 - Chỉ áp dụng cho một repo: `node install.js --project /path/to/repo`. Phần log và pane vẫn cài ở mức user.
-- Lead luôn chạy Opus: cài đặt ghi `"model": "opus"` vào settings (file agent không ép được model của session). App desktop dùng model chọn ở khung chat, nên chọn Opus ở đó.
+- Lead luôn chạy Opus: cài đặt ghi `"model": "opus"` vào settings (file agent không ép được model của session). App desktop vẫn chạy model chọn ở khung chat (đã thấy Sonnet 5.5 dù settings ghi opus), nên chọn Opus ở đó.
 - Không đặt Lead làm agent mặc định: `node install.js --no-default-lead`. Khi đó bạn chạy Lead bằng `claude --agent lead`.
 - Không cài pane và log: `node install.js --no-board`.
 - Mỗi lần bạn gửi prompt, mọi phiên (kể cả phiên cũ được resume, có từ trước khi cài swarm) đều được nhắc rằng nó là
@@ -39,7 +39,8 @@ Tuỳ chọn khác:
   `SWARM_LEAD_REMINDER=0`. `--no-default-lead` không tắt lời nhắc này.
 - Bản web của dashboard ở http://localhost:7777, tự khởi động cùng phiên. Có thể chạy tay bằng `node ~/.claude/swarm/app/server.js`.
 - Thanh trạng thái (tuỳ chọn): thêm vào `~/.claude/settings.json`:
-  `"statusLine": {"type": "command", "command": "node ~/.claude/swarm/app/statusline.js"}`
+  `"statusLine": {"type": "command", "command": "node ~/.claude/swarm/app/statusline.js"}`. Trên Windows thay `node` bằng
+  đường dẫn đầy đủ, ví dụ `C:/Users/<tên>/AppData/Local/nodejs/node.exe C:/Users/<tên>/.claude/swarm/app/statusline.js` (không ngoặc kép).
 
 ## Cách Lead tự phân việc
 
@@ -138,7 +139,9 @@ Script không bao giờ làm hỏng phiên: nếu không tải được repo, ph
 
 - Phiên cloud (web/iPhone) chỉ có swarm khi môi trường cloud có setup script chạy `install.js` (xem "Phiên cloud"). Pane Swarm không hiện trên web; dùng log và hàng đợi như bình thường.
 - Hàng đợi chỉ có tác dụng trên từng máy, không chia sẻ giữa các máy.
-- Windows: `node install.js` không cần bash, nhưng chưa được thử trên máy Windows thật.
+- Windows: `node install.js` không cần bash và đã chạy trên Windows thật (không quyền admin, Node ở `%LOCALAPPDATA%\nodejs`). Hook
+  được ghi bằng đường dẫn đầy đủ tới `node.exe`, không bọc ngoặc kép (app chạy hook qua `cmd /c`, vốn bỏ mất ngoặc kép).
+  App desktop cài pane từ bản sao `~/.claude/swarm/marketplace`; bản đó chỉ đổi khi `install.js` chạy lại (tay hoặc tự cập nhật).
 - `--no-default-lead` không tắt lời nhắc Lead: lời nhắc vẫn chạy trừ khi dùng `--no-lead-reminder`. Lời nhắc không áp dụng cho
   phiên khởi động bằng `--agent` khác `lead`.
 
