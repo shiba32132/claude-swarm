@@ -31,6 +31,7 @@ Sau đó **mở lại Claude Code**. Pane Swarm tự mở cạnh khung chat; n�
 
 Tuỳ chọn khác:
 - Chỉ áp dụng cho một repo: `node install.js --project /path/to/repo`. Phần log và pane vẫn cài ở mức user.
+- Lead luôn chạy Opus: cài đặt ghi `"model": "opus"` vào settings (file agent không ép được model của session). App desktop dùng model chọn ở khung chat, nên chọn Opus ở đó.
 - Không đặt Lead làm agent mặc định: `node install.js --no-default-lead`. Khi đó bạn chạy Lead bằng `claude --agent lead`.
 - Không cài pane và log: `node install.js --no-board`.
 - Mỗi lần bạn gửi prompt, mọi phiên (kể cả phiên cũ được resume, có từ trước khi cài swarm) đều được nhắc rằng nó là

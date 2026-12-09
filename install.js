@@ -91,7 +91,7 @@ try {
 } catch (e) {
   if (e.code !== 'ENOENT') die(`cannot read ${settingsPath}: ${e.message}`);
 }
-if (DEFAULT_LEAD) s.agent = 'lead';
+if (DEFAULT_LEAD) { s.agent = 'lead'; s.model = 'opus'; } // Lead always on Opus (the agent file's model does not override the session's)
 s.hooks = s.hooks || {};
 // Replace our hooks in one event: drop earlier copies of the scripts we manage (keep everything else),
 // then add one group with the commands still wanted. Matches / and \ so re-runs on Windows don't duplicate.
@@ -134,7 +134,7 @@ if (!ROOT) {
 }
 
 console.log(`Installed agents -> ${path.join(DEST, 'agents')}, skills -> ${path.join(DEST, 'skills')}, conventions -> ${MD}`);
-if (DEFAULT_LEAD) console.log(`Lead is the default agent (${settingsPath})`);
+if (DEFAULT_LEAD) console.log(`Lead is the default agent, model opus (${settingsPath})`);
 if (REMINDER) console.log(`Lead reminder: full on a session's first prompt, a one-line nudge after (${settingsPath}; SWARM_LEAD_REMINDER=0 to mute)`);
 
 // 6) Pane plugin via the claude CLI (optional; failures are warnings)
