@@ -36,6 +36,14 @@ process.stdin.on('end', () => {
     if (h.agent_type && h.agent_type !== 'lead') return process.exit(0); // explicit --agent X: not Lead
     if (h.hook_event_name === 'SessionStart') {
       if (h.session_id) fs.rmSync(marker(h.session_id), { force: true });
+      try { // sweep markers of sessions untouched for 7 days
+        const old = Date.now() - 7 * 864e5;
+        for (const f of fs.readdirSync(STATE_DIR)) {
+          if (!f.endsWith('.lead-reminded')) continue;
+          const p = path.join(STATE_DIR, f);
+          if (fs.statSync(p).mtimeMs < old) fs.rmSync(p, { force: true });
+        }
+      } catch { /* no state dir yet */ }
       return process.exit(0);
     }
     if (h.hook_event_name !== 'UserPromptSubmit') return process.exit(0);
