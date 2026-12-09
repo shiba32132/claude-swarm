@@ -21,8 +21,9 @@ const REMINDER = [
   'If the Tester fails the same bug 3 times on coder-lite work, or coder-lite reports it is blocked, re-dispatch to coder with the full history.',
   'Fix loops go back to the same worker via SendMessage. If an Agent call waits, all agents of that role are busy (swarm queue): let it wait.',
   'Do not narrate which agent is working; the UI shows it. Verify worker results, then report outcomes. Ask before irreversible actions.',
+  'When docs and existing code disagree, follow the code and list each inconsistency in your final reply.',
 ].join(' ');
-const NUDGE = 'Swarm: you are Lead — small work yourself, delegate large/parallel/risky work per the swarm rules.';
+const NUDGE = 'Swarm: you are Lead — small work yourself, delegate large/parallel/risky work per the swarm rules; docs vs code: follow the code, list each inconsistency.';
 // Same dir as lib.STATE_DIR; not required from lib.js because --no-board installs this file alone.
 const STATE_DIR = path.join(process.env.SWARM_HOME || path.join(os.homedir(), '.claude', 'swarm'), 'state');
 const marker = (sid) => path.join(STATE_DIR, `${String(sid).replace(/[^\w.-]/g, '_')}.lead-reminded`);
