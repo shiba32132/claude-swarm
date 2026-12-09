@@ -240,7 +240,7 @@ export const register: Register = on => {
     const r = await $.ui.open({ id: PANE, title: TITLE })
     await refresh($)
     // 0.1.5: say what the surface answered, so an empty pane can be told apart from an unplaced one
-    return { text: r.isPlaced ? 'Swarm pane opened (0.1.5).' : `Swarm pane not placed (0.1.5): ${r.reason}` }
+    return { text: r.isPlaced ? 'Swarm pane opened (0.1.6).' : `Swarm pane not placed (0.1.6): ${r.reason}` }
   })
 
   on('ui.render', { component: 'Pane' }, async ($, e) => {
@@ -293,9 +293,11 @@ export const register: Register = on => {
               {wide ? <Cell w="grow" dim bold>CURRENT</Cell> : null}
             </Box>
             {snap.agents.map(a => (
-              <Button key={`agent-${a.name}`} plain label={a.name} onPress={() => setView({ tab: 'tasks', filter: a.name, page: 0, open: null })}>
-                <Box flexDirection="row">
-                  <Cell w={16} bold>{a.icon} {a.name}</Cell>
+              // A row is a Box, its name a text Button: older desktop apps refuse a Button holding a Box.
+              <Box key={`row-${a.name}`} flexDirection="row">
+                  <Box width={16} flexShrink={0} paddingRight={1}>
+                    <Button key={`agent-${a.name}`} plain onPress={() => setView({ tab: 'tasks', filter: a.name, page: 0, open: null })}><Text bold wrap="truncate-end">{a.icon} {a.name}</Text></Button>
+                  </Box>
                   <Cell w={9} color={STATUS_COLOR[a.status]}>● {a.status.toUpperCase()}</Cell>
                   <Box width={capW} flexShrink={0} paddingRight={1} flexDirection="row">
                     <Text tabular>{a.active} / {a.capacity}</Text>
@@ -306,8 +308,7 @@ export const register: Register = on => {
                   {wide ? <Cell w={10} right>{money(a.cost)}</Cell> : null}
                   <Cell w={11} dim>{ago(a.lastUpdated, now)}</Cell>
                   {wide ? <Cell w="grow" color="warning">{a.current[0] ?? ''}</Cell> : null}
-                </Box>
-              </Button>
+              </Box>
             ))}
           </Box>
         )
@@ -346,17 +347,17 @@ export const register: Register = on => {
           </Box>
           {slice.length === 0 ? <Text dimColor>No tasks yet. Give Claude a task.</Text> : null}
           {slice.map(t => (
-            <Button key={`task-${t.id}`} plain label={firstLine(t.desc).slice(0, 60) || t.id} onPress={() => setView({ open: t.id })}>
-              <Box flexDirection="row">
-                <Cell w={wide ? 40 : 28}>{firstLine(t.desc)}</Cell>
+            <Box key={`row-${t.id}`} flexDirection="row">
+                <Box width={wide ? 40 : 28} flexShrink={0} paddingRight={1}>
+                  <Button key={`task-${t.id}`} plain onPress={() => setView({ open: t.id })}><Text wrap="truncate-end">{firstLine(t.desc) || t.id}</Text></Button>
+                </Box>
                 <Cell w={13} color={STATUS_COLOR[t.status]}>{statusIcon(t.status)} {t.status.toUpperCase()}</Cell>
                 <Cell w={9} right>{money(t.cost)}</Cell>
                 {wide ? <Cell w={17}>{modelName(t.model)}</Cell> : null}
                 <Cell w={12} dim={!t.agent}>{t.agent || '—'}</Cell>
                 {wide ? <Cell w={12} dim>{t.requestedBy}</Cell> : null}
                 <Cell w={9} right>{dur((t.end ?? now) - t.start)}</Cell>
-              </Box>
-            </Button>
+            </Box>
           ))}
           <Box flexDirection="row" gap={1} marginTop={1}>
             <Text dimColor>{rows.length ? page * PAGE + 1 : 0}–{Math.min(rows.length, (page + 1) * PAGE)} of {rows.length}</Text>
