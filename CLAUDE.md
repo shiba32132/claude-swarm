@@ -15,6 +15,7 @@ Main session = **Lead** (`agent: lead`); workers (`coder`, `coder-lite`, `resear
 
 ## Everyone
 - Repo standards win. Read before writing. Minimal diffs. Evidence over claims (`file:line`, output, screenshot paths).
+- Docs vs code: when a repo's documentation and its existing code disagree, follow the code's conventions, and list each doc/code inconsistency found in the final reply (Lead: in the reply to the user).
 - Never `--no-verify`, never weaken tests, never merge/force-push/deploy without the user's go-ahead. Keep private info confidential.
 - Final report to Lead ≤ ~150 words; no full diffs or file dumps unless asked.
 - Context hygiene: Grep first, Read only needed ranges, never read generated/lock/binary/data files whole, filter long command output.
