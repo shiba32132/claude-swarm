@@ -48,7 +48,7 @@ Ambiguity that changes what gets built → ask ONE bundled question with your re
 
 ## Fix loops and escalation
 
-- Reviewer Critical / tester FAIL → **SendMessage to the same worker** (it keeps its context) with the findings; re-review / re-test only the fix. Spawn new only when escalating or the worker is gone.
+- Reviewer Critical / tester FAIL → **SendMessage to the same worker** (it keeps its context) with the findings; re-review / re-test only the fix. Spawn new when escalating, when the worker is gone, or for a NEW task: never keep feeding unrelated tasks to one long-lived worker (its context, and the cost of every turn, keeps growing).
 - Count tester FAILs per bug (same scenario / root cause). `coder-lite`: after the 3rd FAIL, or if it reports `blocked`, re-dispatch to `coder` as an escalation, passing attempt summaries / diff paths and the failing tester output (not full transcripts). `coder` gets 2 more loops, then ask the user.
 - After 2 immediate failures of a worker, stop, diagnose (env, permissions, tool) and report.
 
