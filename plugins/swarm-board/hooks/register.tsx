@@ -139,6 +139,8 @@ export function build(events: Ev[], now: number, maxWaitMs = DEFAULT_MAX_WAIT_S 
       const k = `${e.sid}|${e.type}`
       queue.set(k, [...(queue.get(k) ?? []), e])
     } else if (e.ev === 'agent_start') {
+      const prev = byAid.get(e.aid)
+      if (prev && prev.status === 'running') { lastSeen.set(prev.agent, e.ts); continue } // resumed via SendMessage: same task
       const d = takeDispatch(queue.get(`${e.sid}|${e.type}`), e.ts)
       const t: SwarmTask = { id: e.aid, type: e.type, agent: '', desc: d?.desc ?? e.type, brief: d?.brief, status: 'running',
         start: e.ts, end: null, cost: null, model: null, requestedBy: 'Lead', cwd: e.cwd ?? '' }

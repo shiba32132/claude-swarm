@@ -144,3 +144,16 @@ test('buildState takes liveness and max wait as injected inputs', () => {
   // died: end = the newest event its Claude Code process (cpid 42) wrote
   assert.deepEqual([run({ alive: (p) => p !== 42, maxWaitMs: 1800e3 })].map((t) => [t.status, t.end]), [['interrupted', now - 100e3]]);
 });
+
+test('buildState: an agent resumed via SendMessage (same agent id) stays one task', () => {
+  const T = 1_800_000_000_000;
+  const ev = [
+    { ts: T, ev: 'agent_start', sid: 's', aid: 'a1', type: 'coder' },
+    { ts: T + 60e3, ev: 'agent_start', sid: 's', aid: 'a1', type: 'coder' },
+    { ts: T + 120e3, ev: 'agent_stop', sid: 's', aid: 'a1', type: 'coder', last: 'done' },
+  ];
+  const s = lib.buildState(ev, T + 180e3, R);
+  const workers = s.tasks.filter((t) => t.id === 'a1');
+  assert.strictEqual(workers.length, 1);
+  assert.notStrictEqual(workers[0].status, 'running');
+});
