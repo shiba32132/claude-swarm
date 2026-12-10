@@ -16,9 +16,9 @@ export default {
   keep: LAB_KEEP,
   css: {
     // by day a white logo on the red floor; at night a darker floor and the logo tone on tone, so white text reads
-    day: '.bg{fill:#9a978f}.cf{fill:#c4c1bb}.cg{fill:#cdbfa6}.lf{fill:#d3d7dc}.hl{fill:#db011c}.lg{fill:#ffffff}.lr{stroke:#ffffff}' +
+    day: '.bg{fill:#9a978f}.cf{fill:#c4c1bb}.cg{fill:#cdbfa6}.lf{fill:#d3d7dc}.hl{fill:#db011c}.lg{fill:#ffffff}' +
       '.wl{fill:#4a4d52}.dr{fill:#e9ecef}.gl{stroke:#bfe6f2;stroke-width:2}',
-    night: '.bg{fill:#1c1c20}.cf{fill:#2e2e33}.cg{fill:#34302a}.lf{fill:#2c3038}.hl{fill:#4a0710}.lg{fill:#6a0c18}.lr{stroke:#6a0c18}' +
+    night: '.bg{fill:#1c1c20}.cf{fill:#2e2e33}.cg{fill:#34302a}.lf{fill:#2c3038}.hl{fill:#4a0710}.lg{fill:#6a0c18}' +
       '.wl{fill:#0e0e10}.dr{fill:#45484d}.gl{stroke:#3c5a66}',
     extra: LAB_CSS,
   },

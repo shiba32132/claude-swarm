@@ -2,6 +2,7 @@
 import { at, disc, grid, grids, rect } from '../../tools/kit/svg.mjs'
 import { C } from './palette.mjs'
 import { NOOK, ROOM } from './lab.mjs'
+import { MARK, RING } from './logo-paths.mjs'
 
 // An upside-down U of rooms (scene units; the app's sidebar covers x 0-97, the chat x 177-405):
 // top row Drop Test | Manual | Auto Performance | Agent Room, left column Wet over Loud, right column the hall's
@@ -51,17 +52,8 @@ export const plates = () => `<path fill="#ffffff" stroke="${C.G}" stroke-width="
   `<g font-family="monospace" font-size="3.6" font-weight="bold" text-anchor="middle" fill="#2a2a2a">${PLATES.map(([x, y, t]) => `<text x="${x}" y="${y + 4.4}">${t}</text>`).join('')}</g>`
 
 // ---------- the hall's logo: the wordmark and its bolt inside a ring of the company's values ----------
-const VALUES = 'USER FOCUSED, SOLUTION DRIVEN • SPEED, AGILITY, &amp; URGENCY • CANDID • EXTREME OWNERSHIP • ' +
-  'ONE TEAM MENTALITY • DISRUPTIVE MINDSET • RELENTLESS IMPROVEMENT •'
-export function logo() {
-  const { x, y } = LOGO
-  return `<defs><path id="rg" d="M${x - 56} ${y}a56 56 0 1 1 112 0a56 56 0 1 1-112 0"/></defs>` +
-    `<g class="lr" fill="none"><circle cx="${x}" cy="${y}" r="50.5"/><circle cx="${x}" cy="${y}" r="63.5"/></g>` +
-    `<g class="lg" font-family="Arial Black,Arial,Helvetica,sans-serif" font-weight="900">` +
-    `<text x="${x}" y="${y + 2}" font-size="19" font-style="italic" text-anchor="middle" textLength="90" lengthAdjust="spacingAndGlyphs">MILWAUKEE</text>` +
-    `<path d="M${x - 40} ${y + 8}l58-3-9 4 30-1-62 9 11-5z"/>` +
-    `<text font-size="6" font-weight="bold"><textPath href="#rg" textLength="348" lengthAdjust="spacingAndGlyphs">${VALUES}</textPath></text></g>`
-}
+// traced from a picture of the real logo (logo-paths.mjs, made by trace-logo.py), so every word is as written there
+export const logo = () => `<path class="lg" transform="translate(${LOGO.x},${LOGO.y}) scale(.2)" d="${MARK}${RING}"/>`
 
 // ---------- fixed things in each room ----------
 const CAMERA = ['.kkkkx', '.kkkk.', '..G...', '.G.G..', 'G...G.']

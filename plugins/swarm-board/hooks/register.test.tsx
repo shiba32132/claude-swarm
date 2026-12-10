@@ -795,7 +795,7 @@ test('/swarm-board theme milwaukee wears the lab look, and its backdrop draws th
   const svgs = await scene.findAll({ type: 'Svg' })
   expect(svgs).toHaveLength(1)
   for (const name of SLOTS) expect(String(svgs[0]?.props.source)).toContain(`>${name}</text>`)
-  expect(String(svgs[0]?.props.source)).toContain('MILWAUKEE</text>')
+  expect(String(svgs[0]?.props.source)).toContain('<path class="lg"') // the traced logo
   expect(String(svgs[0]?.props.alt)).toContain('a desk for each of the swarm\'s agents')
   // the crowd still clears the middle for the chat
   const shoo = await run($, 'shoo')
