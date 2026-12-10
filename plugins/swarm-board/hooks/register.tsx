@@ -316,8 +316,10 @@ const findTheme = (name: string) => {
   return THEMES.find(t => t.id === n || t.aliases.includes(n))
 }
 const current = async ($: EngineInterface) => findTheme(await read($, chosen)) ?? THEMES[0]!
-// What the picker (shoo.tsx) is drawn from.
-const pickerProps = (t: Theme) => ({ theme: t.id, themes: THEMES.map(({ id, label }) => ({ id, label })) })
+// The free gutter's columns right of the float's 1-column offset, as the last BesidePrompt draw saw them.
+let gutter = 5
+// What the picker (shoo.tsx) is drawn from: a list row is cut to the gutter.
+const pickerProps = (t: Theme) => ({ theme: t.id, cols: gutter, themes: THEMES.map(({ id, label }) => ({ id, label })) })
 
 const SCENES: Record<MarketMode, string> = { normal: SCENE_NORMAL, out: SCENE_OUT, back: SCENE_BACK }
 const ALT: Record<MarketMode, string> = {
@@ -371,8 +373,12 @@ let backdropSeen = ''
 // wipes whatever theme stands, another plugin's too.
 async function wear($: EngineInterface, t: Theme) {
   if (!t.look) {
-    await $.theme.clear()
-    styles = 'off (theme none)'
+    try {
+      await $.theme.clear()
+      styles = 'off (theme none)'
+    } catch (err) {
+      styles = `off (theme none; clear failed: ${String(err)})`
+    }
     return
   }
   try {
@@ -730,6 +736,7 @@ export const register: Register = on => {
   // Above it a small ▾ opens the theme picker; on theme none the icon is gone and the ▾ stays.
   on('ui.render', { component: 'BesidePrompt' }, async ($, e, next) => {
     if (cloud || e.surface !== 'desktop' || e.props.floatColumns < 6) return next(e)
+    gutter = e.props.floatColumns - 1
     const { Box, Client } = $.ui.resolve(e)
     return (
       <Box width={0}>
