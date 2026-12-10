@@ -465,7 +465,7 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'swarm-board' }, async ($, e) => {
-    if (e.args.trim() === 'shoo') {
+    if (e.args.trim().toLowerCase() === 'shoo') {
       await clear($)
       await settle($, SHOO_MS)
       return { text: 'The market\'s middle is clear for 20 s.' }
