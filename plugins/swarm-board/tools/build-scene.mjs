@@ -604,6 +604,10 @@ function stories() {
       dur: 20, carry: balloon })
   }
 
+  // R. shoppers stroll the bottom-left corner, under the agent market and away from the chat
+  s += walker(who('hat', C.w, C.n), { track: [[0, 14, 140, 'r'], [40, 14, 284, 'r'], [56, 70, 292, 'u'], [100, 14, 140, 'u']], dur: 32 })
+  s += walker(who('hair', C.y, C.d), { track: [[0, 84, 300, 'u'], [50, 34, 170, 'r'], [100, 84, 300, 'r']], dur: 26, delay: -9 })
+
   // ---------- the middle of the market: only people, so they can step aside for the chat ----------
   // `hang` keeps someone in place in 'normal' (drawn by `still`), and walks them aside otherwise.
   const hang = (p, x, y, f, normalSvg) => central(o => (MODE === 'normal' ? normalSvg : walker(p, o)), { track: [[0, x, y, f], [100, x, y, f]], dur: 10 })
