@@ -21,6 +21,8 @@ const snapshot = atom({ plugin: 'swarm-board', key: 'snapshot' } as const,
   { agents: [], tasks: [], at: 0, source: '' } as Snapshot, { shape: 'snapshot-1' })
 const view = atom({ plugin: 'swarm-board', key: 'view' } as const,
   { tab: 'agents', filter: '', page: 0, open: null } as View, { shape: 'view-1' })
+// Kept apart from the snapshot, which ticks every POLL_MS, so the backdrop redraws only when a slot turns busy or idle.
+const market = atom({ plugin: 'swarm-board', key: 'market' } as const, null as string[] | null, { shape: 'market-1' })
 
 // Same roster as dashboard/lib.js DEFAULT_ROSTER (the pane uses its own icons).
 type Roster = { type: string; slots: string[]; capacity: number; icon: string; color: string }
@@ -202,11 +204,61 @@ export function build(events: Ev[], now: number, maxWaitMs = DEFAULT_MAX_WAIT_S 
   return { agents, tasks }
 }
 
+// ---------- the agent market: one stall per roster slot, drawn in cho-saigon's pixel style and palette ----------
+const INK = '#2a1c14'
+const CELL_W = 46
+const CELL_H = 35
+const MARKET_W = 3 * CELL_W + 4
+const MARKET_H = 3 * CELL_H + 4
+const MARKET_SCALE = 1.5 // CSS pixels per unit
+// A seller in a conical hat (h, brim H), face s, eyes k, shirt t (the slot's roster color); '.' is empty.
+const SELLER = ['...hh...', '..hhhh..', '.hhhhhh.', 'HHHHHHHH', '..kssk..', '..ssss..', '.tttttt.', 'tttttttt']
+const SELLER_COLORS: Record<string, string> = { h: '#ead48e', H: '#b8994d', s: '#e2a676', k: INK }
+const GOODS = ['#f2a33a', '#5aa84a', '#c8322c', '#e8c23a']
+
+// The corner as SVG markup: pure vector, one path per color, a stall with no seller for each busy slot.
+export function marketSvg(busy: readonly string[]): string {
+  const paths = new Map<string, string>()
+  const px = (color: string, x: number, y: number, w: number, h: number) =>
+    paths.set(color, (paths.get(color) ?? '') + `M${x} ${y}h${w}v${h}h${-w}z`)
+  let labels = ''
+  px(INK, 0, 0, MARKET_W, MARKET_H)
+  px('#e6d7b6', 1, 1, MARKET_W - 2, MARKET_H - 2)
+  ROSTER.flatMap(r => r.slots.map(name => ({ name, color: r.color }))).forEach(({ name, color }, i) => {
+    const x = 2 + (i % 3) * CELL_W
+    const y = 2 + Math.floor(i / 3) * CELL_H
+    px(INK, x + 1, y + 1, 44, 8) // awning, striped in the slot's color
+    for (let j = 0; j < 7; j++) px(j % 2 ? '#f2efe6' : color, x + 2 + j * 6, y + 2, 6, 6)
+    px('#7a4a24', x + 3, y + 9, 1, 10)
+    px('#7a4a24', x + 42, y + 9, 1, 10)
+    if (busy.includes(name)) {
+      px('#9aa3a8', x + 5, y + 16, 36, 3) // the goods under a cloth: the seller is away
+      px('#c9d6dc', x + 6, y + 16, 34, 2)
+    } else {
+      SELLER.forEach((row, dy) => [...row].forEach((c, dx) => {
+        if (c !== '.') px(c === 't' ? color : SELLER_COLORS[c]!, x + 19 + dx, y + 11 + dy, 1, 1)
+      }))
+      GOODS.forEach((g, j) => px(g, x + [6, 11, 30, 35][j]!, y + 17, 3, 2))
+    }
+    px(INK, x + 2, y + 19, 42, 7) // counter
+    px('#b07a3c', x + 3, y + 20, 40, 5)
+    px('#d8a24a', x + 3, y + 20, 40, 1)
+    px(INK, x + 2, y + 27, 42, 7) // name plate
+    px('#f2efe6', x + 3, y + 28, 40, 5)
+    labels += `<text x="${x + 23}" y="${y + 32.2}">${name}</text>`
+  })
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${MARKET_W} ${MARKET_H}" ` +
+    `width="${MARKET_W * MARKET_SCALE}" height="${MARKET_H * MARKET_SCALE}" shape-rendering="crispEdges">` +
+    [...paths].map(([c, d]) => `<path fill="${c}" d="${d}"/>`).join('') +
+    `<g font-family="monospace" font-size="5" font-weight="bold" text-anchor="middle" fill="${INK}">${labels}</g></svg>`
+}
+
 let logPath = ''
 let remotePath = ''
 let maxWaitMs = 0
 let sessionId = ''
 let seen = ''
+let marketSeen = 'null'
 
 // The newest MAX_READ of a JSONL file as events; [] when missing. `fresh` false: ignore it, and so a copy of
 // the other machines' events older than REMOTE_FRESH_MS (sync stopped, queue unreachable) shows nothing.
@@ -265,6 +317,11 @@ async function refresh($: EngineInterface) {
     const events = mergeEvents(await readLog($, logPath, st), await readLog($, remotePath, rst))
     const { agents, tasks } = build(events, now, maxWaitMs, sessionId)
     await update($, snapshot, () => ({ agents, tasks, at: now, source: logPath }))
+    const busy = st || rst ? agents.filter(a => a.status === 'busy').map(a => a.name) : null
+    if (JSON.stringify(busy) !== marketSeen) {
+      marketSeen = JSON.stringify(busy)
+      await update($, market, () => busy)
+    }
   } catch (err) {
     await update($, snapshot, s => ({ ...s, error: String(err) }))
   }
@@ -283,7 +340,7 @@ export const register: Register = on => {
     const r = await $.ui.open({ id: PANE, title: TITLE })
     await refresh($)
     // 0.1.5: say what the surface answered, so an empty pane can be told apart from an unplaced one
-    return { text: r.isPlaced ? 'Swarm pane opened (0.1.8).' : `Swarm pane not placed (0.1.8): ${r.reason}` }
+    return { text: r.isPlaced ? 'Swarm pane opened (0.1.9).' : `Swarm pane not placed (0.1.9): ${r.reason}` }
   })
 
   on('ui.render', { component: 'Pane' }, async ($, e) => {
@@ -465,6 +522,26 @@ export const register: Register = on => {
           <Box key={t.id}><Text dimColor wrap="truncate-end">◌ Waiting for a {typeLabel(t.type)} · {firstLine(t.desc)} · {dur(now - t.start)}</Text></Box>
         ))}
         {queued.length > 2 ? <Box key="more"><Text dimColor>+{queued.length - 2} more</Text></Box> : null}
+      </Box>
+    )
+  })
+
+  // The agent market in the top-left corner of cho-saigon's backdrop, over its scene: a busy slot's stall stands
+  // empty, an idle one's seller is back. Any other backdrop, or no swarm log, is passed on untouched.
+  on('ui.render', { component: 'Backdrop' }, async ($, e, next) => {
+    if (e.props.plugin !== 'cho-saigon' || (e.surface !== 'desktop' && e.surface !== 'mobile')) return next(e)
+    const busy = await read($, market)
+    if (!busy) return next(e)
+    const base = await next(e)
+    const { Box, Svg } = $.ui.resolve(e)
+    const away = busy.filter(n => ROSTER.some(r => r.slots.includes(n)))
+    return (
+      <Box width="100%" height="100%">
+        {base}
+        <Box position="absolute" top={0} left={0}>
+          <Svg source={marketSvg(busy)} width={MARKET_W * MARKET_SCALE} height={MARKET_H * MARKET_SCALE}
+            alt={`Agent market: a stall for each swarm agent; ${away.length ? `away working: ${away.join(', ')}` : 'every seller is at their stall'}`} />
+        </Box>
       </Box>
     )
   })

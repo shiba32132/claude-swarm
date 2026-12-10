@@ -15,6 +15,7 @@ export type View = { tab: 'agents' | 'tasks'; filter: string; page: number; open
 
 declare module 'claude-code' {
   interface PluginState {
-    'swarm-board': { snapshot: Shaped<Snapshot>; view: Shaped<View> }
+    // market: the busy slots for the agent market on the cho-saigon backdrop; null with no swarm log
+    'swarm-board': { snapshot: Shaped<Snapshot>; view: Shaped<View>; market: Shaped<string[] | null> }
   }
 }
