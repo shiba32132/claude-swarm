@@ -170,3 +170,36 @@ test('buildState: an agent resumed after it stopped is the same row; its cost is
   assert.strictEqual(rows.length, 1);
   assert.strictEqual(rows[0].cost, 42);
 });
+
+test('buildState: another host\'s tasks end by its proc_gone, never by a local pid check', () => {
+  const dead = deadPid();
+  const now = Date.now();
+  const ev = [
+    { ts: now - 9000, ev: 'agent_start', sid: 'f', aid: 'far', type: 'coder', host: 'vm-b', cpid: dead },
+    { ts: now - 8000, ev: 'agent_start', sid: 'g', aid: 'gone', type: 'tester', host: 'vm-b', cpid: 4242 },
+    { ts: now - 7000, ev: 'queued', sid: 'g', tuid: 'w', type: 'ux', host: 'vm-b', cpid: 4243, pid: 4244 },
+    { ts: now - 6000, ev: 'proc_gone', host: 'vm-b', pids: [4242, 4244] },
+    { ts: now - 5000, ev: 'proc_gone', host: 'vm-c', pids: [dead] }, // same pid on another host: not this one
+    { ts: now - 4000, ev: 'agent_start', sid: 'l', aid: 'local', type: 'reviewer', cpid: dead }, // this host: checked here
+  ];
+  const s = lib.buildState(ev, now, R);
+  const st = Object.fromEntries(s.tasks.map((t) => [t.id, [t.status, t.end]]));
+  assert.deepEqual(st, { far: ['running', null], gone: ['interrupted', now - 6000], 'q:w': ['interrupted', now - 6000],
+    local: ['interrupted', now - 4000] });
+  assert.equal(s.agents.find((a) => a.name === 'Coder 1').status, 'busy');
+});
+
+test('allEvents: merges a fresh copy of other machines\' events (deduped, in ts order); stale or missing: local only', () => {
+  fs.rmSync(lib.REMOTE_EVENTS, { force: true });
+  const now = Date.now();
+  const local = [{ ts: now - 3000, ev: 'lead_start', sid: 'a' }, { ts: now - 1000, ev: 'lead_stop', sid: 'a' }];
+  fs.writeFileSync(lib.EVENTS, local.map((e) => JSON.stringify(e) + '\n').join(''));
+  assert.deepEqual(lib.allEvents(now), lib.readEvents());
+  const far = { ts: now - 2000, ev: 'agent_start', sid: 'b', aid: 'x', type: 'coder', host: 'vm-b' };
+  fs.writeFileSync(lib.REMOTE_EVENTS, `${JSON.stringify(far)}\n${JSON.stringify(far)}\n`);
+  assert.deepEqual(lib.allEvents(now).map((e) => e.ts), [now - 3000, now - 2000, now - 1000]);
+  const old = new Date(now - 10 * 60e3);
+  fs.utimesSync(lib.REMOTE_EVENTS, old, old);
+  assert.deepEqual(lib.allEvents(now), lib.readEvents());
+  fs.rmSync(lib.REMOTE_EVENTS); fs.rmSync(lib.EVENTS);
+});

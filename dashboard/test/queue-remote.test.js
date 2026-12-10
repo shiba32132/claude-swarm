@@ -61,7 +61,7 @@ function home(url, { token = TOKEN, host = 'host-A' } = {}) {
 }
 function runHook(h, input, env = {}) {
   const child = spawn(process.execPath, [HOOK], {
-    env: { ...process.env, SWARM_HOME: h, SWARM_DASH_AUTOSTART: '0', SWARM_REMOTE_POLL_MS: '100', SWARM_QUEUE_POLL_MS: '100', ...env },
+    env: { ...process.env, SWARM_HOME: h, SWARM_DASH_AUTOSTART: '0', SWARM_SYNC: '0', SWARM_REMOTE_POLL_MS: '100', SWARM_QUEUE_POLL_MS: '100', ...env },
   });
   let out = '';
   child.stdout.on('data', (d) => (out += d));
@@ -279,4 +279,45 @@ test('install: SWARM_QUEUE_TOKEN from the environment (kept out of shell history
   assert.ok(!fs.existsSync(file));
   assert.equal(run('--queue-url', 'https://q.example.workers.dev').status, 0);
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { url: 'https://q.example.workers.dev', token: 'env-tok' });
+});
+
+test('board: sync.js copies the other hosts\' events (not its own), so buildState shows every machine', async () => {
+  const q = await startQueue();
+  const a = home(q.url, { host: 'host-A' }), b = home(q.url, { host: 'host-B' });
+  let syncPid = 0;
+  try {
+    // host B runs a coder; host A only has its own Lead turn, then its hook starts the sync
+    await runHook(b, { session_id: 'sb', hook_event_name: 'SubagentStart', agent_id: 'far', agent_type: 'coder' }).done;
+    await runHook(a, { session_id: 'sa', hook_event_name: 'UserPromptSubmit', prompt: 'mine' }, { SWARM_SYNC: '1' }).done;
+    const copy = path.join(a, 'remote-events.jsonl');
+    await until(() => fs.existsSync(path.join(a, 'sync.pid')) && fs.existsSync(copy) && fs.readFileSync(copy, 'utf8').includes('"far"'));
+    syncPid = Number(fs.readFileSync(path.join(a, 'sync.pid'), 'utf8'));
+    const copied = fs.readFileSync(copy, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    assert.deepEqual(copied.map((e) => [e.host, e.ev]), [['host-B', 'agent_start']]); // A's own lead_start is not copied back
+    const r = spawnSync(process.execPath, ['-e', `process.stdout.write(JSON.stringify(require(${JSON.stringify(path.join(ROOT, 'dashboard', 'lib.js'))}).buildState()))`],
+      { env: { ...process.env, SWARM_HOME: a }, encoding: 'utf8' });
+    const s = JSON.parse(r.stdout);
+    assert.deepEqual(s.tasks.map((t) => [t.kind, t.status, t.agent]).sort(), [['lead', 'running', 'Lead'], ['worker', 'running', 'Coder 1']]);
+    // a second hook call leaves the running sync alone
+    await runHook(a, { session_id: 'sa', hook_event_name: 'Stop' }, { SWARM_SYNC: '1' }).done;
+    await delay(300);
+    assert.equal(Number(fs.readFileSync(path.join(a, 'sync.pid'), 'utf8')), syncPid);
+  } finally {
+    if (syncPid) try { process.kill(syncPid); } catch { /* gone */ }
+    q.close();
+  }
+});
+
+test('board: sync.pull pages past this host\'s events and keeps only the others\'', async () => {
+  const q = await startQueue();
+  try {
+    const now = Date.now();
+    q.rows.push({ ts: now - 3, ev: 'lead_start', sid: 'x', host: 'me' }, { ts: now - 2, ev: 'lead_start', sid: 'y', host: 'other' },
+      { ts: now - 1, ev: 'proc_gone', host: 'me', pids: [1] });
+    const sync = require('../sync');
+    const r = await sync.pull({ url: q.url, token: TOKEN }, 0, 'me');
+    assert.deepEqual(r.events.map((e) => e.sid), ['y']);
+    assert.equal(r.since, now - 1);
+    await assert.rejects(sync.pull({ url: q.url, token: 'wrong' }, 0, 'me'), /HTTP 401/);
+  } finally { q.close(); }
 });

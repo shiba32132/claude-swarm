@@ -307,6 +307,7 @@ if (require.main === module) {
     let remote = null;
     try { remote = lib.remoteConfig(); await handle(JSON.parse(input), remote); } catch { /* never break the session */ }
     try { if (remote) await flush(remote); } catch { /* never break the session */ }
+    try { if (remote && process.env.SWARM_SYNC !== '0' && !require('./sync').running()) startDetached('sync.js'); } catch { /* the board shows this machine only */ }
     process.exit(0);
   });
 } else {

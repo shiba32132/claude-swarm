@@ -139,6 +139,12 @@ chỉ ghi url (`--queue-url` không kèm token), còn token đặt làm network 
   không hỏi lại quá 30 giây (máy tắt, mất mạng; biến `SWARM_WAITER_TTL_MS` của Worker) thì mất chỗ trong hàng.
 - Mỗi máy có id riêng (`~/.claude/swarm/host-id`) và tự báo các tiến trình đã chết của chính nó. Agent của máy khác mà
   không có tin tức gì sẽ hết giữ chỗ sau 2 giờ (biến `SWARM_REMOTE_STALE_MS` của Worker).
+- Một bảng cho mọi máy: `sync.js` (hook tự bật, mỗi máy một tiến trình) cứ 10 giây (`SWARM_SYNC_MS`, tối thiểu 5000)
+  lấy sự kiện của các máy khác (`GET /events`, bỏ sự kiện của chính máy này) vào `~/.claude/swarm/remote-events.jsonl`.
+  Pane, status line và web dashboard gộp file đó với log cục bộ, nên mọi phiên thấy cùng số agent bận/đang chờ và cùng
+  danh sách task. Tiến trình của máy khác chỉ kết thúc khi máy đó báo (`proc_gone`), không kiểm tra pid ở máy này. Bản
+  sao cũ hơn 90 giây (server không trả lời, sync đã dừng) bị bỏ qua: bảng chỉ hiện máy này. Sync tự dừng khi server
+  không trả lời 5 phút hoặc máy này không có hoạt động 2 giờ; lần gọi hook sau bật lại. `SWARM_SYNC=0`: không bật.
 - Tắt: xoá `~/.claude/swarm/remote.json`. Lộ token: chạy lại `wrangler secret put SWARM_QUEUE_TOKEN` và cài lại các máy.
 
 ## Tự cập nhật
@@ -185,9 +191,9 @@ Dùng `HTTPS_PROXY` nếu có. Trên Windows: `%LOCALAPPDATA%\nodejs\node.exe ne
 agents/        lead.md (phiên chính) + coder, coder-lite, researcher, reviewer, tester, ux
 skills/        engineering-standards (chuẩn code), handoff, remember
 CLAUDE.md      quy ước chung: thư mục thoughts/shared/, mục "## Repo guidelines"
-dashboard/     hook.js (ghi log hoạt động), update.js (tự cập nhật), lib.js, queue-core.js (logic hàng đợi), server.js + index.html (web), statusline.js
+dashboard/     hook.js (ghi log hoạt động), update.js (tự cập nhật), lib.js, queue-core.js (logic hàng đợi), server.js + index.html (web), statusline.js, sync.js (sự kiện của các máy khác cho bảng)
 queue-server/  Cloudflare Worker + Durable Object: hàng đợi chung cho mọi máy
-plugins/swarm-board/   mod pane cạnh khung chat (đọc ~/.claude/swarm/events.jsonl)
+plugins/swarm-board/   mod pane cạnh khung chat (đọc ~/.claude/swarm/events.jsonl và remote-events.jsonl)
 .claude-plugin/marketplace.json   marketplace cục bộ để cài pane
 ```
 
