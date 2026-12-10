@@ -158,3 +158,25 @@ test('sqlStore over SQLite (as in the Durable Object): add, since in ts order, p
   s.prune(25);
   assert.deepEqual(s.since(0).map((e) => e.ev), ['c']);
 });
+
+test('events: a batch over 500 events is refused whole (413), never cut', async () => {
+  const { call, store } = await setup();
+  const events = Array.from({ length: 501 }, (_, i) => ({ ev: 'lead_start', sid: `s${i}`, host: 'A' }));
+  assert.equal((await call('POST', '/events', { events })).status, 413);
+  assert.equal(store.rows.length, 0);
+  assert.equal((await call('POST', '/events', { events: events.slice(0, 500) })).status, 200);
+  assert.equal(store.rows.length, 500);
+});
+
+test('heartbeat: a waiter that stopped polling for SWARM_WAITER_TTL_MS loses its place', async () => {
+  const { call, clock } = await setup({ SWARM_WAITER_TTL_MS: '30000' });
+  await call('POST', '/events', { events: [{ ev: 'agent_start', sid: 'x', aid: 'busy', type: 'coder', host: 'C' }] });
+  assert.equal((await call('POST', '/admit', { ev: call1({ sid: 'gone', tuid: 'gone', host: 'B' }) })).body.wait, true);
+  clock.t += 10;
+  assert.equal((await call('POST', '/admit', { ev: call1({ sid: 'n', tuid: 'n', host: 'A' }) })).body.wait, true);
+  await call('POST', '/events', { events: [{ ev: 'agent_stop', sid: 'x', aid: 'busy', type: 'coder', host: 'C' }] });
+  clock.t += 20e3; // `gone` was seen 20 s ago: still ahead
+  assert.equal((await call('POST', '/admit', { ev: call1({ sid: 'n', tuid: 'n', host: 'A' }) })).body.ahead, 1);
+  clock.t += 11e3; // 31 s without a poll from `gone`
+  assert.equal((await call('POST', '/admit', { ev: call1({ sid: 'n', tuid: 'n', host: 'A' }) })).body.go, true);
+});

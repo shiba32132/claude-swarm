@@ -11,8 +11,9 @@ export { core }; // for tests: the Worker runs the very same queue logic as the 
 
 const KEEP_MS = 7 * 24 * 3600e3; // events kept this long
 const WINDOW_MS = core.STALE_MS + 3600e3; // events admit looks at: older ones can no longer hold a slot
-const MAX_BATCH = 500;
+const MAX_BATCH = 500; // events per POST /events; more is refused (413), never cut, so the client can resend
 const MAX_BODY = 1 << 20;
+const WAITER_TTL_MS = 30e3; // a waiter whose hook has not polled /admit for this long has gone away
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -59,6 +60,8 @@ export class Queue {
     this.env = env;
     this.now = now;
     this.lastPrune = 0;
+    this.polls = new Map(); // tuid -> last /admit (heartbeat of a waiting hook; memory only, reset on restart)
+    this.started = now();
   }
 
   async fetch(req) {
@@ -70,6 +73,7 @@ export class Queue {
       if (req.method !== 'POST' || (url.pathname !== '/events' && url.pathname !== '/admit')) return json({ error: 'not found' }, 404);
       if (Number(req.headers.get('content-length')) > MAX_BODY) return json({ error: 'too large' }, 413);
       const body = await req.json();
+      if (url.pathname === '/events' && Array.isArray(body.events) && body.events.length > MAX_BATCH) return json({ error: 'too many events' }, 413);
       return json(url.pathname === '/admit' ? this.admit(body) : this.ingest(body));
     } catch {
       return json({ error: 'bad request' }, 400);
@@ -80,7 +84,7 @@ export class Queue {
     if (!Array.isArray(events)) throw new Error('events: array required');
     const now = this.now();
     const batch = [];
-    for (const e of events.slice(0, MAX_BATCH)) {
+    for (const e of events) {
       if (!e || typeof e !== 'object' || typeof e.ev !== 'string') continue;
       const t = Number(e.ts);
       // Server time orders events of every machine (clocks differ). Only events sent late (`late`: kept by
@@ -110,11 +114,16 @@ export class Queue {
     const queuedEv = events.find((e) => e.ev === 'queued' && e.tuid === ev.tuid);
     const queuedTs = queuedEv ? queuedEv.ts : 0;
     const remoteStale = Number(this.env.SWARM_REMOTE_STALE_MS) || 2 * 3600e3;
+    // Polls are the heartbeat of waiters: one not seen for ttl (laptop closed, network gone) loses its place.
+    const ttl = Number(this.env.SWARM_WAITER_TTL_MS) || WAITER_TTL_MS;
+    this.polls.set(ev.tuid, now);
+    for (const [k, t] of this.polls) if (now - t > 3600e3) this.polls.delete(k);
+    const polled = (q) => now - (this.polls.get(q.tuid) || Math.max(q.ts, this.started)) <= ttl;
     const r = core.admitStep(ev, events, now, {
       cap, queuedTs,
       maxWaitMs: Math.min(Number(maxWaitMs) || 1800e3, 1850e3),
       // the caller's host reports its dead pids (proc_gone); other hosts' entries also go stale sooner
-      alive: (pid, e) => !pid || !((gone.get(`${e.host}:${pid}`) || -1) >= e.ts),
+      alive: (pid, e) => (e.ev !== 'queued' || polled(e)) && (!pid || !((gone.get(`${e.host}:${pid}`) || -1) >= e.ts)),
       staleMs: (e) => (e.host === host ? core.STALE_MS : remoteStale),
     });
     if (r.action === 'cancelled') return { cancelled: true, open };

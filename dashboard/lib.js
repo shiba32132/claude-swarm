@@ -160,13 +160,17 @@ function hostId() {
 function proxyFor(host) {
   const proxy = process.env.HTTPS_PROXY || process.env.https_proxy;
   if (!proxy) return null;
-  const skip = (process.env.NO_PROXY || process.env.no_proxy || '').split(',').map((s) => s.trim().replace(/^\*/, '')).filter(Boolean);
-  return skip.some((s) => s === '*' || host === s || (s.startsWith('.') && host.endsWith(s))) ? null : proxy;
+  const skip = (process.env.NO_PROXY || process.env.no_proxy || '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (skip.includes('*')) return null;
+  const bare = skip.map((s) => s.replace(/^\*?\.?/, '')); // example.com, .example.com, *.example.com
+  return bare.some((s) => host === s || host.endsWith(`.${s}`)) ? null : proxy;
 }
 
 // JSON request to the shared queue: resolves the parsed reply of a 200, rejects on anything else or after
-// timeoutMs (SWARM_REMOTE_TIMEOUT_MS, default 2000). Error messages never contain the token.
-function remoteRequest(cfg, method, p, body, timeoutMs = Number(process.env.SWARM_REMOTE_TIMEOUT_MS) || 2000) {
+// timeoutMs (SWARM_REMOTE_TIMEOUT_MS, default 2000, at most 3000 so a hook's few requests fit its 10 s timeout).
+// Error messages never contain the token.
+const remoteTimeoutMs = () => Math.min(Number(process.env.SWARM_REMOTE_TIMEOUT_MS) || 2000, 3000);
+function remoteRequest(cfg, method, p, body, timeoutMs = remoteTimeoutMs()) {
   return new Promise((resolve, reject) => {
     const u = new URL(cfg.url + p);
     const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
@@ -203,7 +207,9 @@ function remoteRequest(cfg, method, p, body, timeoutMs = Number(process.env.SWAR
     if (!proxy) return send();
     const pu = new URL(proxy);
     const target = `${u.hostname}:${u.port || 443}`;
-    const c = http.request({ method: 'CONNECT', hostname: pu.hostname, port: pu.port || 80, path: target, headers: { host: target } });
+    const ph = { host: target };
+    if (pu.username) ph['proxy-authorization'] = `Basic ${Buffer.from(`${decodeURIComponent(pu.username)}:${decodeURIComponent(pu.password)}`).toString('base64')}`;
+    const c = http.request({ method: 'CONNECT', hostname: pu.hostname, port: pu.port || 80, path: target, headers: ph });
     reqs.push(c);
     c.on('error', finish);
     c.on('connect', (res, socket) => {
@@ -348,4 +354,4 @@ function buildState(events = readEvents(), now = Date.now(), R = roster(), opts 
 
 module.exports = { HOME, EVENTS, STATE_DIR, append, outbox, readEvents, parseEvents, usageFromTranscript, buildState, readJson,
   roster, baseType, capacityOf, queueState, maxWaitMs, pidAlive, RESERVE_MS, QUEUE_TAIL_BYTES, DEFAULT_ROSTER,
-  remoteConfig, hostId, remoteRequest };
+  remoteConfig, hostId, remoteRequest, proxyFor };

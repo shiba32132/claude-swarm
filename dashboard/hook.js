@@ -131,14 +131,15 @@ function withLock(fn) {
 }
 
 // Grant a slot (write `dispatch`) or wait in the queue. Returns a deny message on timeout, else null.
-function admit(ev) {
+// `from`: {t0, queuedTs} of a call that already waited in the shared queue (its time counts toward the max wait).
+function admit(ev, from = {}) {
   const cap = lib.capacityOf(ev.type);
   const dispatch = () => lib.append({ ev: 'dispatch', ...ev });
   if (!cap) { dispatch(); return null; }
   const { brief, ...light } = ev; // `queued` events stay small; dispatch carries the brief
   const poll = Math.min(Number(process.env.SWARM_QUEUE_POLL_MS) || 2000, 10e3);
-  const t0 = Date.now();
-  let queuedTs = 0;
+  const t0 = from.t0 || Date.now();
+  let queuedTs = from.queuedTs || 0;
   for (;;) {
     const out = withLock(() => {
       const now = Date.now();
@@ -164,6 +165,9 @@ function admit(ev) {
 const remoteError = (op, e) => lib.append({ ev: 'remote_error', op, error: clip(String((e && e.message) || e), 200) }, false);
 const SPOOL = path.join(lib.HOME, 'remote-spool.jsonl'); // events the server did not get yet (sent with the next batch)
 const SPOOL_MAX_AGE_MS = 24 * 3600e3;
+// Per POST /events: under the server's limits (500 events, 1 MB). At most MAX_CHUNKS per hook call, so a big
+// spool never holds a hook long; the rest waits for the next call.
+const CHUNK_EVENTS = 200, CHUNK_BYTES = 256e3, MAX_CHUNKS = 3;
 
 // Report pids of this host the server still counts (its reply's `open`) that are no longer running.
 async function reap(cfg, open) {
@@ -180,20 +184,33 @@ async function flush(cfg) {
   const mine = `${SPOOL}.${process.pid}`;
   try {
     fs.renameSync(SPOOL, mine); // only one hook process takes the spool
+    // late: the server keeps their original time; no brief: a late dispatch only needs to hold its slot
     spooled = lib.parseEvents(fs.readFileSync(mine, 'utf8')).filter((e) => Date.now() - e.ts < SPOOL_MAX_AGE_MS)
-      .map((e) => ({ ...e, late: true })); // the server keeps their original time
+      .map(({ brief, ...e }) => ({ ...e, late: true }));
     fs.unlinkSync(mine);
   } catch { /* no spool */ }
   const host = lib.hostId();
   const batch = [...spooled, ...lib.outbox.splice(0).map((e) => ({ ...e, host }))];
   if (!batch.length) return true;
-  let r;
-  try { r = await lib.remoteRequest(cfg, 'POST', '/events', { events: batch }); } catch (e) {
-    remoteError('events', e);
-    try { fs.appendFileSync(SPOOL, batch.map((x) => JSON.stringify(x) + '\n').join('')); } catch { /* lost */ }
-    return false;
+  const chunks = [];
+  let cur = [], bytes = 0;
+  for (const e of batch) {
+    const n = Buffer.byteLength(JSON.stringify(e));
+    if (cur.length && (cur.length >= CHUNK_EVENTS || bytes + n > CHUNK_BYTES)) { chunks.push(cur); cur = []; bytes = 0; }
+    cur.push(e); bytes += n;
   }
-  await reap(cfg, r.open);
+  chunks.push(cur);
+  const respool = (list) => { try { fs.appendFileSync(SPOOL, list.flat().map((x) => JSON.stringify(x) + '\n').join('')); } catch { /* lost */ } };
+  let open = [];
+  for (let i = 0; i < chunks.length; i++) {
+    if (i >= MAX_CHUNKS) { respool(chunks.slice(i)); break; }
+    try { open = (await lib.remoteRequest(cfg, 'POST', '/events', { events: chunks[i] })).open; } catch (e) {
+      remoteError('events', e);
+      respool(chunks.slice(i));
+      return false;
+    }
+  }
+  await reap(cfg, open);
   return true;
 }
 
@@ -203,21 +220,23 @@ async function remoteAdmit(ev, cfg) {
   const cap = lib.capacityOf(ev.type);
   if (!cap) { lib.append({ ev: 'dispatch', ...ev }); return null; } // never queued: no need to ask
   const { brief, ...light } = ev;
-  const poll = Math.min(Number(process.env.SWARM_REMOTE_POLL_MS) || 5000, 30e3);
+  const poll = Math.min(Number(process.env.SWARM_REMOTE_POLL_MS) || 5000, 10e3); // the server drops waiters silent for 30 s
+  const t0 = Date.now();
   const body = { ev: { ...ev, host: lib.hostId(), cap, pid: process.pid }, maxWaitMs: lib.maxWaitMs() };
   // the server should know everything this host did before it decides; unreachable: the local queue decides
-  if (!(await flush(cfg))) return admit(ev);
-  let queued = false;
+  if (!(await flush(cfg))) return admit(ev, { t0 });
+  let queuedTs = 0;
   for (;;) {
     let r;
     try { r = await lib.remoteRequest(cfg, 'POST', '/admit', body); } catch (e) {
       remoteError('admit', e);
-      return admit(ev); // never freeze, never fail the session: the local queue decides this call
+      // never freeze, never fail the session: the local queue decides the rest of this call (same max wait)
+      return admit(ev, { t0, queuedTs });
     }
     await reap(cfg, r.open);
     if (r.go) { lib.append({ ev: 'dispatch', ...ev }, false); return null; }
     if (r.cancelled) return null;
-    if (!queued) { queued = true; lib.append({ ev: 'queued', ...light, busy: r.busy, cap, pid: process.pid }, false); }
+    if (!queuedTs) { queuedTs = Date.now(); lib.append({ ts: queuedTs, ev: 'queued', ...light, busy: r.busy, cap, pid: process.pid }, false); }
     if (r.deny) {
       lib.append({ ev: 'queue_timeout', sid: ev.sid, tuid: ev.tuid, type: ev.type, waitedMs: r.waitedMs }, false);
       return String(r.deny);

@@ -124,16 +124,19 @@ npx wrangler deploy                          # in ra URL https://swarm-queue.<t�
 npx wrangler secret put SWARM_QUEUE_TOKEN    # dán một token ngẫu nhiên dài (vd. openssl rand -hex 32)
 ```
 
-Trên mỗi máy: `node install.js --queue-url https://swarm-queue.<tên>.workers.dev --queue-token <token>`. Installer ghi
+Trên mỗi máy: `SWARM_QUEUE_TOKEN=<token> node install.js --queue-url https://swarm-queue.<tên>.workers.dev` (nên dùng
+biến môi trường; `--queue-token <token>` cũng được nhưng token sẽ nằm trong lịch sử shell). Installer ghi
 vào `~/.claude/swarm/remote.json` (quyền 0600; token không vào `source.json`, lần tự cập nhật sau vẫn giữ). Phiên cloud:
 chỉ ghi url (`--queue-url` không kèm token), còn token đặt làm network secret của môi trường cho host đó
 (`Authorization: Bearer`). Cũng có thể dùng biến môi trường `SWARM_QUEUE_URL` / `SWARM_QUEUE_TOKEN`.
 
 - Hook gửi mọi sự kiện lên server và xin chỗ ở đó, nên một vai trò bận ở máy này thì máy kia cũng phải chờ.
   `events.jsonl` cục bộ vẫn được ghi như cũ (pane, dashboard).
-- Server lỗi hoặc trả lời chậm quá 2 giây (`SWARM_REMOTE_TIMEOUT_MS`): lần gọi đó dùng hàng đợi cục bộ, ghi
-  `remote_error` vào log cục bộ, không bao giờ treo phiên. Sự kiện chưa gửi được nằm ở `remote-spool.jsonl`, gửi lại lần sau.
-- `SWARM_REMOTE_POLL_MS` (mặc định 5000): khoảng cách giữa các lần hỏi lại khi đang chờ.
+- Server lỗi hoặc trả lời chậm quá 2 giây (`SWARM_REMOTE_TIMEOUT_MS`, tối đa 3 giây): phần còn lại của lần gọi đó dùng
+  hàng đợi cục bộ (vẫn tính thời gian đã chờ), ghi `remote_error` vào log cục bộ, không bao giờ treo phiên. Sự kiện chưa
+  gửi được nằm ở `remote-spool.jsonl`, được gửi lại từng phần ở các lần sau.
+- `SWARM_REMOTE_POLL_MS` (mặc định 5000, tối đa 10000): khoảng cách giữa các lần hỏi lại khi đang chờ. Task đang chờ mà
+  không hỏi lại quá 30 giây (máy tắt, mất mạng; biến `SWARM_WAITER_TTL_MS` của Worker) thì mất chỗ trong hàng.
 - Mỗi máy có id riêng (`~/.claude/swarm/host-id`) và tự báo các tiến trình đã chết của chính nó. Agent của máy khác mà
   không có tin tức gì sẽ hết giữ chỗ sau 2 giờ (biến `SWARM_REMOTE_STALE_MS` của Worker).
 - Tắt: xoá `~/.claude/swarm/remote.json`. Lộ token: chạy lại `wrangler secret put SWARM_QUEUE_TOKEN` và cài lại các máy.

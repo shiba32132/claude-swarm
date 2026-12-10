@@ -12,8 +12,9 @@
 //   node install.js --no-board          don't install the hook, pane and dashboard
 //   node install.js --no-lead-reminder  don't remind every session (incl. resumed old ones) that it is Lead
 //   node install.js --no-read-guard     don't install the hook that denies whole-file Reads of big files
-//   node install.js --queue-url <url> [--queue-token <t>]   share one queue with every machine (queue-server/);
-//                                       saved to ~/.claude/swarm/remote.json (mode 0600), kept by later runs
+//   SWARM_QUEUE_TOKEN=<t> node install.js --queue-url <url>   share one queue with every machine (queue-server/);
+//                                       saved to ~/.claude/swarm/remote.json (mode 0600), kept by later runs.
+//                                       --queue-token <t> also works, but lands in the shell history
 //   SWARM_SKIP_PLUGIN=1 node install.js don't call `claude plugin ...` (dry runs, CI)
 'use strict';
 const fs = require('fs');
@@ -143,8 +144,11 @@ if (!ROOT) {
 }
 
 // 6) Shared queue (dashboard/lib.js remoteConfig): url + token, readable by this user only where the OS supports it.
+const REMOTE = path.join(SWARM, 'remote.json');
+// the env token applies with --queue-url or to a queue already configured; else it is ignored (self-updates)
+if (!QUEUE_TOKEN && process.env.SWARM_QUEUE_TOKEN && (QUEUE_URL || fs.existsSync(REMOTE))) QUEUE_TOKEN = process.env.SWARM_QUEUE_TOKEN;
 if (QUEUE_URL || QUEUE_TOKEN) {
-  const file = path.join(SWARM, 'remote.json');
+  const file = REMOTE;
   let cfg = {};
   try { cfg = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { /* new */ }
   if (QUEUE_URL) cfg.url = QUEUE_URL.replace(/\/+$/, '');

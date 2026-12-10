@@ -176,6 +176,75 @@ test('remote: wrong token (401) -> local queue, which still enforces local capac
   } finally { q.close(); }
 });
 
+test('remote: a big spool goes in chunks under the server limits, without briefs, over several hook calls', async () => {
+  const q = await startQueue();
+  try {
+    const h = home(q.url);
+    const now = Date.now();
+    const spool = Array.from({ length: 700 }, (_, i) => JSON.stringify({ ts: now - 1000, ev: 'dispatch', sid: 'x', tuid: `d${i}`,
+      type: 'Explore', brief: 'b'.repeat(4000), host: 'host-A' }) + '\n').join('');
+    fs.writeFileSync(path.join(h, 'remote-spool.jsonl'), spool); // ~2.9 MB: one request would be refused
+    await runHook(h, { hook_event_name: 'SubagentStart', agent_id: 'a1', agent_type: 'tester' }).done;
+    assert.equal(q.rows.length, 600, 'three chunks of 200 per hook call');
+    assert.ok(fs.existsSync(path.join(h, 'remote-spool.jsonl')), 'the rest waits for the next call');
+    await runHook(h, { hook_event_name: 'SubagentStop', agent_id: 'a1', agent_type: 'tester' }).done;
+    assert.equal(q.rows.filter((e) => e.ev === 'dispatch').length, 700);
+    assert.equal(q.rows.filter((e) => e.ev === 'agent_start' || e.ev === 'agent_stop').length, 2);
+    assert.ok(q.rows.every((e) => e.brief === undefined));
+    assert.ok(!fs.existsSync(path.join(h, 'remote-spool.jsonl')));
+    assert.ok(!localEvents(h).some((e) => e.ev === 'remote_error'));
+  } finally { q.close(); }
+});
+
+test('remote: the queue fails mid-wait -> the local queue continues the same wait (same max wait, no second queued)', async () => {
+  const q = await startQueue();
+  const h = home(q.url);
+  q.queue.ingest({ events: [{ ev: 'agent_start', sid: 'other', aid: 'b1', type: 'coder', host: 'host-B' }] });
+  fs.writeFileSync(path.join(h, 'events.jsonl'), JSON.stringify({ ts: Date.now(), ev: 'agent_start', sid: 'o', aid: 'l1', type: 'coder' }) + '\n');
+  const t0 = Date.now();
+  const r = runHook(h, agentCall('tm', 'coder'), { SWARM_QUEUE_MAX_WAIT_S: '2' });
+  await until(() => q.rows.some((e) => e.ev === 'queued'));
+  await delay(800);
+  q.close();
+  const { out } = await r.done;
+  const took = Date.now() - t0;
+  assert.match(out, /all 1 coder agents are busy/);
+  assert.ok(took < 2800, `the wait did not restart (took ${took} ms)`);
+  assert.equal(localEvents(h).filter((e) => e.ev === 'queued').length, 1);
+  assert.equal(localEvents(h).filter((e) => e.ev === 'queue_timeout').length, 1);
+});
+
+test('remoteRequest: NO_PROXY forms, Proxy-Authorization from the proxy URL, timeout capped at 3 s', async () => {
+  const saved = { ...process.env };
+  const lib = require('../lib');
+  try {
+    process.env.HTTPS_PROXY = 'http://127.0.0.1:9';
+    for (const k of ['https_proxy', 'no_proxy']) delete process.env[k];
+    process.env.NO_PROXY = '*';
+    assert.equal(lib.proxyFor('x.workers.dev'), null);
+    for (const np of ['workers.dev', '.workers.dev', '*.workers.dev']) {
+      process.env.NO_PROXY = np;
+      assert.equal(lib.proxyFor('x.workers.dev'), null, np);
+      assert.equal(lib.proxyFor('workers.dev.evil.com'), 'http://127.0.0.1:9', np);
+    }
+    process.env.NO_PROXY = '';
+    let seen = null;
+    const px = http.createServer();
+    px.on('connect', (req, sock) => { seen = req.headers['proxy-authorization']; sock.end('HTTP/1.1 407 Auth\r\n\r\n'); });
+    await new Promise((res) => px.listen(0, '127.0.0.1', res));
+    process.env.HTTPS_PROXY = `http://us%40er:p%3Ass@127.0.0.1:${px.address().port}`;
+    await assert.rejects(lib.remoteRequest({ url: 'https://q.example', token: '' }, 'GET', '/'), /proxy CONNECT 407/);
+    assert.equal(seen, `Basic ${Buffer.from('us@er:p:ss').toString('base64')}`);
+    px.close();
+    const hung = await startHung();
+    process.env.SWARM_REMOTE_TIMEOUT_MS = '60000';
+    const t0 = Date.now();
+    await assert.rejects(lib.remoteRequest({ url: hung.url, token: '' }, 'GET', '/'), /no reply within 3000 ms/);
+    assert.ok(Date.now() - t0 < 4000);
+    hung.close();
+  } finally { for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k]; Object.assign(process.env, saved); }
+});
+
 function install(home, ...args) {
   return spawnSync(process.execPath, [path.join(ROOT, 'install.js'), '--no-board', '--no-lead-reminder', '--no-read-guard', ...args],
     { env: { ...process.env, HOME: home, USERPROFILE: home, SWARM_SKIP_PLUGIN: '1' }, encoding: 'utf8' });
@@ -199,4 +268,15 @@ test('install --queue-url/--queue-token: remote.json (0600), token kept out of s
   assert.equal(install(home, '--queue-url', 'not-a-url').status, 1);
   const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-rqi-'));
   assert.equal(install(fresh, '--queue-token', 'x').status, 1, 'a token without any url');
+});
+
+test('install: SWARM_QUEUE_TOKEN from the environment (kept out of shell history); ignored without a queue', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-rqi-'));
+  const file = path.join(home, '.claude', 'swarm', 'remote.json');
+  const run = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'install.js'), '--no-board', '--no-lead-reminder', '--no-read-guard', ...args],
+    { env: { ...process.env, HOME: home, USERPROFILE: home, SWARM_SKIP_PLUGIN: '1', SWARM_QUEUE_TOKEN: 'env-tok' }, encoding: 'utf8' });
+  assert.equal(run().status, 0, 'no queue configured: the env token is ignored');
+  assert.ok(!fs.existsSync(file));
+  assert.equal(run('--queue-url', 'https://q.example.workers.dev').status, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { url: 'https://q.example.workers.dev', token: 'env-tok' });
 });
