@@ -30,6 +30,8 @@ const view = atom({ plugin: 'swarm-board', key: 'view' } as const,
 const market = atom({ plugin: 'swarm-board', key: 'market' } as const, null as string[] | null, { shape: 'market-1' })
 // What the market crowd is doing: going about its day, clearing the middle for the chat, or coming back.
 const mode = atom({ plugin: 'swarm-board', key: 'mode' } as const, 'normal' as MarketMode, { shape: 'mode-1' })
+// This session's theme, an id from THEMES: kept for the session only (not $.store), so every session starts on cho-saigon.
+const chosen = atom({ plugin: 'swarm-board', key: 'theme' } as const, 'cho-saigon' as string, { shape: 'theme-1' })
 
 // Same roster as dashboard/lib.js DEFAULT_ROSTER (the pane uses its own icons).
 type Roster = { type: string; slots: string[]; capacity: number; icon: string; color: string }
@@ -302,6 +304,23 @@ const LOOK: ThemeSetArgs = {
   },
 }
 
+// The themes a session can pick (/swarm-board theme, the ▾ picker by the shoo icon). `look` is set, or `base` on an
+// older build that refuses `style`; a theme with no look (none) leaves the app's own look: picking it clears the theme.
+type Theme = { id: string; label: string; aliases: string[]; look?: ThemeSetArgs; base?: ThemeSetArgs }
+const THEMES: Theme[] = [
+  { id: 'cho-saigon', label: 'Chợ Sài Gòn', aliases: ['saigon'], look: LOOK, base: BASE },
+  { id: 'none', label: 'Không theme', aliases: [] },
+]
+const findTheme = (name: string) => {
+  const n = name.toLowerCase()
+  return THEMES.find(t => t.id === n || t.aliases.includes(n))
+}
+const current = async ($: EngineInterface) => findTheme(await read($, chosen)) ?? THEMES[0]!
+// The free gutter's columns right of the float's 1-column offset, as the last BesidePrompt draw saw them.
+let gutter = 5
+// What the picker (shoo.tsx) is drawn from: a list row is cut to the gutter.
+const pickerProps = (t: Theme) => ({ theme: t.id, cols: gutter, themes: THEMES.map(({ id, label }) => ({ id, label })) })
+
 const SCENES: Record<MarketMode, string> = { normal: SCENE_NORMAL, out: SCENE_OUT, back: SCENE_BACK }
 const ALT: Record<MarketMode, string> = {
   normal: 'A pixel-art Saigon market seen from above: stalls, shoppers haggling, a dog chasing a man, a kid begging for candy',
@@ -348,6 +367,34 @@ async function settle($: EngineInterface, ms = QUIET_MS) {
 // For /swarm-board: whether the message styles took, and what the last Backdrop render drew.
 let styles = 'not set'
 let backdropSeen = ''
+
+// Puts a theme's look on. An older build may not take `style`: keep the colors and the scene. No theme at all leaves
+// the board working. A theme with no look clears the session's theme: only ever on the person's pick, since a clear
+// wipes whatever theme stands, another plugin's too.
+async function wear($: EngineInterface, t: Theme) {
+  if (!t.look) {
+    try {
+      await $.theme.clear()
+      styles = 'off (theme none)'
+    } catch (err) {
+      styles = `off (theme none; clear failed: ${String(err)})`
+    }
+    return
+  }
+  try {
+    await $.theme.set(t.look)
+    styles = 'on'
+  } catch (err) {
+    styles = `off (${String(err)})`
+    try { if (t.base) await $.theme.set(t.base) } catch (err2) { styles = `off, no theme (${String(err2)})` }
+  }
+}
+
+// The person picked a theme, by command or picker: this session wears it from now on.
+async function pick($: EngineInterface, t: Theme) {
+  await update($, chosen, () => t.id)
+  await wear($, t)
+}
 
 let logPath = ''
 let remotePath = ''
@@ -426,20 +473,17 @@ let cloud = false
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     cloud = (await $.env.get('CLAUDE_CODE_REMOTE')) === 'true'
-    await $.command.register({ name: 'swarm-board', description: 'Open the swarm pane: agent status and task history; shoo clears the market\'s middle for 20 s', argumentHint: '[shoo]' })
+    await $.command.register({ name: 'swarm-board', description: 'Open the swarm pane: agent status and task history; shoo clears the market\'s middle for 20 s; theme lists or picks this session\'s theme', argumentHint: '[shoo | theme [cho-saigon|none]]' })
     void $.ui.open({ id: PANE, title: TITLE })
     clearUntil = 0
     await setMode($, 'normal')
     const unpainted = made.problems.find(line => line.startsWith("Desktop won't paint"))
     if (unpainted !== undefined) $.ui.toast(unpainted)
-    // An older build may not take `style`: keep the colors and the scene. No theme at all leaves the board working.
-    try {
-      await $.theme.set(LOOK)
-      styles = 'on'
-    } catch (err) {
-      styles = `off (${String(err)})`
-      try { await $.theme.set(BASE) } catch (err2) { styles = `off, no theme (${String(err2)})` }
-    }
+    // A new session starts on cho-saigon; a reload wears the session's pick again. With none nothing is cleared here:
+    // a clear at the start (or a reload) would wipe another plugin's theme.
+    const t = await current($)
+    if (t.look) await wear($, t)
+    else styles = 'off (theme none)'
     await refresh($)
     $.clock.every(POLL_MS, () => { void refresh($) })
     return next(e)
@@ -465,18 +509,32 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'swarm-board' }, async ($, e) => {
-    if (e.args.trim().toLowerCase() === 'shoo') {
+    const [word = '', id] = e.args.trim().split(/\s+/)
+    const sub = word.toLowerCase()
+    if (sub === 'shoo' && !(await current($)).look) return { text: 'No theme is on (theme none): there is no market to clear.' }
+    if (sub === 'shoo') {
       await clear($)
       await settle($, SHOO_MS)
       return { text: 'The market\'s middle is clear for 20 s.' }
+    }
+    if (sub === 'theme') {
+      const cur = await current($)
+      if (!id) {
+        const list = THEMES.map(t => `${t.id} (${t.label})${t === cur ? ' ← current' : ''}`).join(', ')
+        return { text: `Themes: ${list}. Pick one with /swarm-board theme <id>.` }
+      }
+      const t = findTheme(id)
+      if (!t) return { text: `Unknown theme "${id}". Themes: ${THEMES.map(x => x.id).join(', ')}.` }
+      await pick($, t)
+      return { text: `Theme: ${t.id} (${t.label}) for this session.` }
     }
     const r = await $.ui.open({ id: PANE, title: TITLE })
     await refresh($)
     // 0.1.5: say what the surface answered, so an empty pane can be told apart from an unplaced one
     const busy = await read($, market)
     const theme = `market: ${busy ? `${busy.length} busy` : 'no swarm log'}; backdrop: ${backdropSeen || 'never drawn here'}; ` +
-      `message styles: ${styles}`
-    return { text: r.isPlaced ? `Swarm pane opened (0.2.3). ${theme}` : `Swarm pane not placed (0.2.3): ${r.reason}. ${theme}` }
+      `theme: ${(await current($)).id}; message styles: ${styles}`
+    return { text: r.isPlaced ? `Swarm pane opened (0.3.0). ${theme}` : `Swarm pane not placed (0.3.0): ${r.reason}. ${theme}` }
   })
 
   on('ui.render', { component: 'Pane' }, async ($, e) => {
@@ -639,9 +697,10 @@ export const register: Register = on => {
   })
 
   // The cho-saigon scene with the agent market, as one interactive Svg: one frame keeps the animation smooth.
-  // Another theme's backdrop, and surfaces that draw no scene, are passed on.
+  // Another theme's backdrop, surfaces that draw no scene, and a session on theme none are passed on.
   on('ui.render', { component: 'Backdrop' }, async ($, e, next) => {
     if ((e.surface !== 'desktop' && e.surface !== 'mobile') || e.props.scene !== SCENE) return next(e)
+    if (!(await current($)).look) return next(e)
     const { Svg } = $.ui.resolve(e)
     const { source, alt } = backdrop(await read($, mode), await read($, market))
     backdropSeen = `${e.surface}, scene ${e.props.scene}, ${source.length} chars`
@@ -674,21 +733,31 @@ export const register: Register = on => {
 
   // On desktop, a small round shoo icon just right of the message box, at its foot: a width-0 cell (no room taken) that
   // stands at the message box's right edge, its float one column into the free gutter. A click clears the market's middle.
+  // Above it a small ▾ opens the theme picker; on theme none the icon is gone and the ▾ stays.
   on('ui.render', { component: 'BesidePrompt' }, async ($, e, next) => {
     if (cloud || e.surface !== 'desktop' || e.props.floatColumns < 6) return next(e)
+    gutter = e.props.floatColumns - 1
     const { Box, Client } = $.ui.resolve(e)
     return (
       <Box width={0}>
         <Box position="absolute" left={1} bottom={0}>
-          <Client key="shoo" module="./shoo.tsx" />
+          <Client key="shoo" module="./shoo.tsx" props={pickerProps(await current($))} />
         </Box>
       </Box>
     )
   })
   on('ui.message', async ($, e, next) => {
-    if (e.element !== 'shoo' || e.data !== 'shoo') return next(e)
-    await clear($)
-    await settle($, SHOO_MS)
-    return {}
+    if (e.element !== 'shoo') return next(e)
+    if (e.data === 'shoo') {
+      if (!(await current($)).look) return {}
+      await clear($)
+      await settle($, SHOO_MS)
+      return {}
+    }
+    const id = (e.data as { theme?: unknown } | null)?.theme
+    const t = typeof id === 'string' ? findTheme(id) : undefined
+    if (!t) return next(e)
+    await pick($, t)
+    return { props: pickerProps(t) }
   })
 }
