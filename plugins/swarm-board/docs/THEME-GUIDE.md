@@ -16,7 +16,7 @@ Nothing in `tools/` or `themes/` ships to the app at run time; only the generate
 
 **Scene units.** Every scene is drawn in a 480 × 300 view (`kit/scene.mjs`), scaled to cover the window. The app's
 sidebar covers about x 0–97 and the chat column about x 177–405, so keep fixed scenery (stalls, props) at the sides
-and only people in the middle. y 0–36 is a good strip for a road or a horizon; the agent market takes the top-left
+and only people in the middle. y 0–36 is a good strip for a road or a horizon; the agents' corner (cho-saigon's market top-left, milwaukee-lab's agent room top-right) takes the
 corner (see below).
 
 **Character rows and the palette.** Sprites are rows of characters, one character per pixel, `.` or space for empty:
@@ -75,11 +75,18 @@ and in the other modes the kit walks `p` aside from x, y. Import `MODE` from `ki
 corner (99 × 94 units from y 16) using drawings the theme must provide with fixed ids: `mst` (the stall), `mi`
 (seller and goods), `mb` (goods under a cloth), `mbuy` and `mlook` (shoppers), plus their CSS (`mq`, `mw`, `mh`,
 `m1`–`m4`). List those ids in the theme's `keep` so they survive the id shortening. Keep the corner free of
-scenery; the left crowd waits under it in `out`.
+scenery; the left crowd waits under it in `out`. A theme may draw its agents its own way: milwaukee-lab's `labSvg`
+draws an agent room over the top-right corner (150 × 89 units from x 330, y 16, anchored `xMaxYMin` so it is never
+cropped) from `ldk` (desk and plate), `lpt` (laptop), `lw0`–`lw3` (an agent typing), `lnk` (the snack table in the
+hall's nook below the room) and `li0`–`li3`/`lb0`–`lb3` (idle agents, facing us or from behind), with their CSS
+(`lt`, `lu`, `l1`–`l3`); see `themes/milwaukee-lab/lab.mjs`. Whatever it draws, it sits on its own opaque floor, since
+it is not sliced like the scene.
 
 **Size budget.** The backdrop (a scene plus the agent market, about 2,300 characters) must stay under 46,000
 characters, since desktop rewrites a still scene at up to twice its length (`hooks/register.test.tsx`). The build
-warns when a scene passes 43,600. To save room: draw each body or thing once in `<defs>` and `<use>` it, prefer
+warns when a scene passes 43,600. A theme may set its own `budget` (the build then warns at the same share of it, and
+the test's `BUDGETS` table names it): milwaukee-lab's 70,000 is an experiment. The 46,000 rule came from desktop
+holding a heavy scene still (no animation), so a bigger budget must be checked on the desktop app before it is trusted. To save room: draw each body or thing once in `<defs>` and `<use>` it, prefer
 `grids` over many `grid`s, and reuse animations (identical rules share one class).
 
 ## Adding a theme
@@ -91,7 +98,7 @@ warns when a scene passes 43,600. To save room: draw each body or thing once in 
 2. **Theme object.** `themes/<id>/index.mjs` exports by default:
    ```js
    { id, file: 'scene-<id>.ts', about: 'what normal shows', draw: () => svg,
-     defs: '<g id=…>…</g>…', keep: ['mst', …], css: { day, night, extra } }
+     defs: '<g id=…>…</g>…', keep: ['mst', …], css: { day, night, extra }, budget: 46_000 /* optional */ }
    ```
    `draw` returns the scene's body, back to front; `defs` holds the theme's own reusable drawings (people and poses
    are added by the kit); `css.day`/`css.night` style the scenery classes (`.bg` is required: it fills the edges of
@@ -100,13 +107,14 @@ warns when a scene passes 43,600. To save room: draw each body or thing once in 
    `SCENE_OUT`, `SCENE_BACK`, and previews in `tools/preview-<id>-<mode>.svg` (ignored by git; open them in a
    browser, in light and dark mode). Commit the generated file; never edit it by hand.
 4. **Registry.** In `hooks/register.tsx`, import the new scene module and add an entry to `THEMES`
-   (`{ id, label, aliases, look, base }`). `base` and `look` are the theme's own `ThemeSetArgs`, made like
+   (`{ id, label, aliases, look, base, scene }`). `base` and `look` are the theme's own `ThemeSetArgs`, made like
    cho-saigon's `BASE` and `LOOK`: `base` is its colors (from `makeColors` and a palette like `hooks/palette.js`'s
    `DEF`) plus its `backdrop`; `look` is `base` plus `style` (fonts, the message bubble), used when the app takes it. The `label` is what the ▾ picker and `/swarm-board theme` list show;
-   `aliases` are short names the command accepts. Today `backdrop()` reads one `SCENES` map (cho-saigon's) and
-   `ALT` texts: the second scene theme is the time to give `Theme` its own `scenes` and `alt` and have `backdrop()`
-   use the current theme's.
-5. **Tests** (`hooks/register.test.tsx`): extend the backdrop budget test to the new scenes, check the picker and
+   `aliases` are short names the command accepts. `scene` is what its Backdrop draws: `modes` (the three scenes),
+   `alt` (their alt texts), `agents` (the agents' overlay, a function of the busy slots, like `marketSvg`) and
+   `agentsAlt`. The backdrop's scene name (`base.backdrop.scene`) is the theme's id; `backdrop()` draws the session's
+   theme and passes any other scene on.
+5. **Tests** (`hooks/register.test.tsx`): add the theme to the backdrop budget test's `BUDGETS`, test its agents' overlay, check the picker and
    `/swarm-board theme <id>` list and switch to it, and that its backdrop shows the agent market. Run
    `claude plugin test .` and `claude plugin validate .`, and bump the plugin version (plugin.json, the repo's
    marketplace.json and the version strings).

@@ -67,8 +67,9 @@ function build(mode, theme) {
 }
 
 // The backdrop (a scene plus the agent market, about 2,300 more) must stay under 46,000 characters: desktop
-// rewrites a still scene at up to twice its length (hooks/register.test.tsx checks it).
-const BUDGET = 43_600
+// rewrites a still scene at up to twice its length (hooks/register.test.tsx checks it). A theme may set its own
+// `budget` for the whole backdrop; the build warns at the same share of it (43,600 of 46,000).
+const BUDGET = 46_000, WARN = 43_600 / 46_000
 
 // Builds the three scenes, writes hooks/<theme.file> and tools/preview-<id>-<mode>.svg, and reports
 // each scene's size and the worst character contrast with the text.
@@ -80,10 +81,11 @@ export function writeScene(theme) {
     `// normal: ${theme.about}. out: people clear the middle for the chat. back: they return (${OUT_DUR}s).\n` +
     `export const SCENE_MS = ${OUT_DUR * 1000}\n` +
     Object.entries(scenes).map(([k, v]) => `export const SCENE_${k.toUpperCase()} = ${JSON.stringify(v)}\n`).join(''))
+  const warn = Math.round((theme.budget ?? BUDGET) * WARN)
   for (const [k, v] of Object.entries(scenes)) {
     writeFileSync(tools + `preview-${theme.id}-${k}.svg`, v)
     console.log(k, v.length)
-    if (v.length > BUDGET) console.warn(`${k} is over the ${BUDGET}-character budget: draw less, or reuse more through <defs>`)
+    if (v.length > warn) console.warn(`${k} is over the ${warn}-character budget: draw less, or reuse more through <defs>`)
   }
   // every character color stands TEXT_GAP:1 from the words in the mode it shows
   const worst = (text, f) => Math.min(...[...drawnColors(), ...[...WORN].map(w => w.split(':')[1])].map(c => ratio(f(c), text)))

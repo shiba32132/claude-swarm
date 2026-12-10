@@ -26,8 +26,14 @@ and redraws only when an agent starts or finishes; with no log there is no marke
 those, not the output); [docs/THEME-GUIDE.md](docs/THEME-GUIDE.md) explains how to build another theme. `/swarm-board` reports the
 market, the last backdrop drawn, the session's theme and whether the message styles took.
 
+The second theme, **milwaukee-lab**, is a tool test lab seen from above: drop, wet, loud, manual and automated test
+rooms, battery and torque labs, around a red central hall with the company's logo (white by day, tone on tone at night).
+Its top-right **agent room** has a desk and role plate per slot: an agent types at its desk while it works and stands
+at the snack table in the hall otherwise. It is built from `themes/milwaukee-lab/` into `hooks/scene-milwaukee-lab.ts`.
+
 The theme is picked per session, and every new session starts on cho-saigon: `/swarm-board theme` lists the themes
-(`cho-saigon`, `none`) and the current one, `/swarm-board theme <id>` switches (`saigon` for short, any case). On desktop
-the small ▾ above the shoo icon opens the same list (Chợ Sài Gòn / Không theme). `none` clears the session's theme back to
+(`cho-saigon`, `milwaukee-lab`, `none`) and the current one, `/swarm-board theme <id>` switches (`saigon`, `milwaukee` or
+`mil` for short, any case). On desktop the small ▾ above the shoo icon opens the same list (Chợ Sài Gòn / Milwaukee Lab /
+Không theme). `none` clears the session's theme back to
 the app's own look and takes the market and the shoo icon away (the ▾ stays); since a clear wipes whatever theme stands,
 another plugin's too, it happens only when you pick it, never at a session's start or a reload.
