@@ -605,7 +605,6 @@ function stories() {
       dur: 24, carry: balloon })
   }
 
-
   // ---------- the middle of the market: only people, so they can step aside for the chat ----------
   // `hang` keeps someone in place in 'normal' (drawn by `still`), and walks them aside otherwise.
   const hang = (p, x, y, f, normalSvg) => central(o => (MODE === 'normal' ? normalSvg : walker(p, o)), { track: [[0, x, y, f], [100, x, y, f]], dur: 10 })
