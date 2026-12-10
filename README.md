@@ -113,6 +113,34 @@ không bao giờ phải xếp hàng. Công suất lấy từ roster (`slots` × 
   có timeout 1900 giây nên giá trị bị chặn ở tối đa 1850 giây.
 - `SWARM_QUEUE_POLL_MS` (mặc định 2000): bao lâu kiểm tra lại một lần.
 
+### Hàng đợi chung cho mọi máy (Cloudflare)
+
+Mặc định hàng đợi chỉ tính trên từng máy (mỗi phiên cloud là một container riêng). Để laptop và mọi phiên cloud dùng
+chung một hàng đợi, chạy `queue-server/` (một Cloudflare Worker + một Durable Object, gói miễn phí là đủ):
+
+```bash
+cd queue-server
+npx wrangler deploy                          # in ra URL https://swarm-queue.<tên>.workers.dev
+npx wrangler secret put SWARM_QUEUE_TOKEN    # dán một token ngẫu nhiên dài (vd. openssl rand -hex 32)
+```
+
+Trên mỗi máy: `SWARM_QUEUE_TOKEN=<token> node install.js --queue-url https://swarm-queue.<tên>.workers.dev` (nên dùng
+biến môi trường; `--queue-token <token>` cũng được nhưng token sẽ nằm trong lịch sử shell). Installer ghi
+vào `~/.claude/swarm/remote.json` (quyền 0600; token không vào `source.json`, lần tự cập nhật sau vẫn giữ). Phiên cloud:
+chỉ ghi url (`--queue-url` không kèm token), còn token đặt làm network secret của môi trường cho host đó
+(`Authorization: Bearer`). Cũng có thể dùng biến môi trường `SWARM_QUEUE_URL` / `SWARM_QUEUE_TOKEN`.
+
+- Hook gửi mọi sự kiện lên server và xin chỗ ở đó, nên một vai trò bận ở máy này thì máy kia cũng phải chờ.
+  `events.jsonl` cục bộ vẫn được ghi như cũ (pane, dashboard).
+- Server lỗi hoặc trả lời chậm quá 2 giây (`SWARM_REMOTE_TIMEOUT_MS`, tối đa 3 giây): phần còn lại của lần gọi đó dùng
+  hàng đợi cục bộ (vẫn tính thời gian đã chờ), ghi `remote_error` vào log cục bộ, không bao giờ treo phiên. Sự kiện chưa
+  gửi được nằm ở `remote-spool.jsonl`, được gửi lại từng phần ở các lần sau.
+- `SWARM_REMOTE_POLL_MS` (mặc định 5000, tối đa 10000): khoảng cách giữa các lần hỏi lại khi đang chờ. Task đang chờ mà
+  không hỏi lại quá 30 giây (máy tắt, mất mạng; biến `SWARM_WAITER_TTL_MS` của Worker) thì mất chỗ trong hàng.
+- Mỗi máy có id riêng (`~/.claude/swarm/host-id`) và tự báo các tiến trình đã chết của chính nó. Agent của máy khác mà
+  không có tin tức gì sẽ hết giữ chỗ sau 2 giờ (biến `SWARM_REMOTE_STALE_MS` của Worker).
+- Tắt: xoá `~/.claude/swarm/remote.json`. Lộ token: chạy lại `wrangler secret put SWARM_QUEUE_TOKEN` và cài lại các máy.
+
 ## Tự cập nhật
 
 Installer ghi lại thư mục repo đã chạy nó (`~/.claude/swarm/source.json`, kèm các tuỳ chọn đã dùng). Khi mở một session,
@@ -138,7 +166,7 @@ Script không bao giờ làm hỏng phiên: nếu không tải được repo, ph
 ## Giới hạn
 
 - Phiên cloud (web/iPhone) chỉ có swarm khi môi trường cloud có setup script chạy `install.js` (xem "Phiên cloud"). Pane Swarm không hiện trên web; dùng log và hàng đợi như bình thường.
-- Hàng đợi chỉ có tác dụng trên từng máy, không chia sẻ giữa các máy.
+- Hàng đợi chỉ có tác dụng trên từng máy, trừ khi dùng hàng đợi chung (xem "Hàng đợi chung cho mọi máy").
 - Windows: `node install.js` không cần bash và đã chạy trên Windows thật (không quyền admin, Node ở `%LOCALAPPDATA%\nodejs`). Hook
   được ghi bằng đường dẫn đầy đủ tới `node.exe`, không bọc ngoặc kép (app chạy hook qua `cmd /c`, vốn bỏ mất ngoặc kép).
   App desktop cài pane từ bản sao `~/.claude/swarm/marketplace`; bản đó chỉ đổi khi `install.js` chạy lại (tay hoặc tự cập nhật).
@@ -151,7 +179,8 @@ Script không bao giờ làm hỏng phiên: nếu không tải được repo, ph
 agents/        lead.md (phiên chính) + coder, coder-lite, researcher, reviewer, tester, ux
 skills/        engineering-standards (chuẩn code), handoff, remember
 CLAUDE.md      quy ước chung: thư mục thoughts/shared/, mục "## Repo guidelines"
-dashboard/     hook.js (ghi log hoạt động), update.js (tự cập nhật), lib.js, server.js + index.html (web), statusline.js
+dashboard/     hook.js (ghi log hoạt động), update.js (tự cập nhật), lib.js, queue-core.js (logic hàng đợi), server.js + index.html (web), statusline.js
+queue-server/  Cloudflare Worker + Durable Object: hàng đợi chung cho mọi máy
 plugins/swarm-board/   mod pane cạnh khung chat (đọc ~/.claude/swarm/events.jsonl)
 .claude-plugin/marketplace.json   marketplace cục bộ để cài pane
 ```

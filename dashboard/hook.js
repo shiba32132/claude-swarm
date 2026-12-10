@@ -3,12 +3,15 @@
 // Never fails the session: every error is swallowed and the hook exits 0 (allowing the call).
 // The one deliberate block: PreToolUse(Agent|Task) for a roster role waits while every agent of that role
 // is busy (machine-wide swarm queue), and denies the call after SWARM_QUEUE_MAX_WAIT_S.
+// With a shared queue configured (lib.remoteConfig()), events are mirrored to it and admission happens there,
+// for every machine at once; any remote error or slow reply falls back to the local queue for that call.
 'use strict';
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
 const lib = require('./lib');
+const core = require('./queue-core');
 
 const clip = (s, n) => (typeof s === 'string' ? s.slice(0, n) : s);
 const user = () => { try { return os.userInfo().username; } catch { return 'you'; } };
@@ -128,28 +131,26 @@ function withLock(fn) {
 }
 
 // Grant a slot (write `dispatch`) or wait in the queue. Returns a deny message on timeout, else null.
-function admit(ev) {
+// `from`: {t0, queuedTs} of a call that already waited in the shared queue (its time counts toward the max wait).
+function admit(ev, from = {}) {
   const cap = lib.capacityOf(ev.type);
   const dispatch = () => lib.append({ ev: 'dispatch', ...ev });
   if (!cap) { dispatch(); return null; }
   const { brief, ...light } = ev; // `queued` events stay small; dispatch carries the brief
   const poll = Math.min(Number(process.env.SWARM_QUEUE_POLL_MS) || 2000, 10e3);
-  const t0 = Date.now();
-  let queuedTs = 0;
+  const t0 = from.t0 || Date.now();
+  let queuedTs = from.queuedTs || 0;
   for (;;) {
     const out = withLock(() => {
       const now = Date.now();
       const events = lib.readEvents(lib.QUEUE_TAIL_BYTES);
-      // the user cancelled this call (Esc) and started a new turn: never dispatch it
-      if (queuedTs && events.some((e) => e.sid === ev.sid && (e.ev === 'lead_start' || e.ev === 'lead_stop') && e.ts >= queuedTs)) return 'cancelled';
-      const st = lib.queueState(ev.type, events, now);
-      // FIFO: older waiters keep their claim on free slots
-      const ahead = st.waiting.filter((q) => q.tuid !== ev.tuid && (!queuedTs || q.ts < queuedTs || (q.ts === queuedTs && q.tuid < ev.tuid))).length;
-      if (st.busy + ahead < cap) { dispatch(); return 'go'; }
-      if (!queuedTs) { queuedTs = now; lib.append({ ts: now, ev: 'queued', ...light, busy: st.busy, cap, pid: process.pid }); }
-      if (now - t0 >= lib.maxWaitMs()) {
+      const r = core.admitStep(ev, events, now, { cap, queuedTs, t0, alive: lib.pidAlive, maxWaitMs: lib.maxWaitMs() });
+      if (r.action === 'go') { dispatch(); return 'go'; }
+      if (r.action === 'cancelled') return 'cancelled'; // the user cancelled this call (Esc) and started a new turn
+      if (!queuedTs) { queuedTs = now; lib.append({ ts: now, ev: 'queued', ...light, busy: r.busy, cap, pid: process.pid }); }
+      if (r.action === 'deny') {
         lib.append({ ev: 'queue_timeout', sid: ev.sid, tuid: ev.tuid, type: ev.type, waitedMs: now - queuedTs });
-        return `Swarm queue: all ${cap} ${lib.baseType(ev.type)} agents are busy; waited ${Math.round((now - queuedTs) / 60e3)} min. Try again later or reduce parallel work.`;
+        return core.denyMessage(cap, ev.type, now - queuedTs);
       }
       return 'wait';
     });
@@ -160,7 +161,91 @@ function admit(ev) {
   }
 }
 
-function handle(h) {
+// ---- Shared queue client ----
+const remoteError = (op, e) => lib.append({ ev: 'remote_error', op, error: clip(String((e && e.message) || e), 200) }, false);
+const SPOOL = path.join(lib.HOME, 'remote-spool.jsonl'); // events the server did not get yet (sent with the next batch)
+const SPOOL_MAX_AGE_MS = 24 * 3600e3;
+// Per POST /events: under the server's limits (500 events, 1 MB). At most MAX_CHUNKS per hook call, so a big
+// spool never holds a hook long; the rest waits for the next call.
+const CHUNK_EVENTS = 200, CHUNK_BYTES = 256e3, MAX_CHUNKS = 3;
+
+// Report pids of this host the server still counts (its reply's `open`) that are no longer running.
+async function reap(cfg, open) {
+  const pids = (Array.isArray(open) ? open : []).filter((p) => Number.isInteger(p) && p > 0 && !lib.pidAlive(p));
+  if (!pids.length) return;
+  try { await lib.remoteRequest(cfg, 'POST', '/events', { events: [{ ev: 'proc_gone', host: lib.hostId(), pids }] }); }
+  catch (e) { remoteError('proc_gone', e); }
+}
+
+// Send this process's events (plus earlier unsent ones) to the server; on failure keep them for next time.
+// False when the server could not be reached.
+async function flush(cfg) {
+  let spooled = [];
+  const mine = `${SPOOL}.${process.pid}`;
+  try {
+    fs.renameSync(SPOOL, mine); // only one hook process takes the spool
+    // late: the server keeps their original time; no brief: a late dispatch only needs to hold its slot
+    spooled = lib.parseEvents(fs.readFileSync(mine, 'utf8')).filter((e) => Date.now() - e.ts < SPOOL_MAX_AGE_MS)
+      .map(({ brief, ...e }) => ({ ...e, late: true }));
+    fs.unlinkSync(mine);
+  } catch { /* no spool */ }
+  const host = lib.hostId();
+  const batch = [...spooled, ...lib.outbox.splice(0).map((e) => ({ ...e, host }))];
+  if (!batch.length) return true;
+  const chunks = [];
+  let cur = [], bytes = 0;
+  for (const e of batch) {
+    const n = Buffer.byteLength(JSON.stringify(e));
+    if (cur.length && (cur.length >= CHUNK_EVENTS || bytes + n > CHUNK_BYTES)) { chunks.push(cur); cur = []; bytes = 0; }
+    cur.push(e); bytes += n;
+  }
+  chunks.push(cur);
+  const respool = (list) => { try { fs.appendFileSync(SPOOL, list.flat().map((x) => JSON.stringify(x) + '\n').join('')); } catch { /* lost */ } };
+  let open = [];
+  for (let i = 0; i < chunks.length; i++) {
+    if (i >= MAX_CHUNKS) { respool(chunks.slice(i)); break; }
+    try { open = (await lib.remoteRequest(cfg, 'POST', '/events', { events: chunks[i] })).open; } catch (e) {
+      remoteError('events', e);
+      respool(chunks.slice(i));
+      return false;
+    }
+  }
+  await reap(cfg, open);
+  return true;
+}
+
+// admit() against the shared queue: the server decides (atomically, for every machine); this host writes the
+// same dispatch/queued/queue_timeout events to its local log for its pane. Any remote error: local admit().
+async function remoteAdmit(ev, cfg) {
+  const cap = lib.capacityOf(ev.type);
+  if (!cap) { lib.append({ ev: 'dispatch', ...ev }); return null; } // never queued: no need to ask
+  const { brief, ...light } = ev;
+  const poll = Math.min(Number(process.env.SWARM_REMOTE_POLL_MS) || 5000, 10e3); // the server drops waiters silent for 30 s
+  const t0 = Date.now();
+  const body = { ev: { ...ev, host: lib.hostId(), cap, pid: process.pid }, maxWaitMs: lib.maxWaitMs() };
+  // the server should know everything this host did before it decides; unreachable: the local queue decides
+  if (!(await flush(cfg))) return admit(ev, { t0 });
+  let queuedTs = 0;
+  for (;;) {
+    let r;
+    try { r = await lib.remoteRequest(cfg, 'POST', '/admit', body); } catch (e) {
+      remoteError('admit', e);
+      // never freeze, never fail the session: the local queue decides the rest of this call (same max wait)
+      return admit(ev, { t0, queuedTs });
+    }
+    await reap(cfg, r.open);
+    if (r.go) { lib.append({ ev: 'dispatch', ...ev }, false); return null; }
+    if (r.cancelled) return null;
+    if (!queuedTs) { queuedTs = Date.now(); lib.append({ ts: queuedTs, ev: 'queued', ...light, busy: r.busy, cap, pid: process.pid }, false); }
+    if (r.deny) {
+      lib.append({ ev: 'queue_timeout', sid: ev.sid, tuid: ev.tuid, type: ev.type, waitedMs: r.waitedMs }, false);
+      return String(r.deny);
+    }
+    await new Promise((res) => setTimeout(res, poll));
+  }
+}
+
+async function handle(h, remote = lib.remoteConfig()) {
   const sid = h.session_id;
   const base = { sid, cwd: h.cwd };
   switch (h.hook_event_name) {
@@ -190,8 +275,9 @@ function handle(h) {
     case 'PreToolUse': {
       const i = h.tool_input || {};
       if (h.tool_name !== 'Agent' && h.tool_name !== 'Task') break;
-      const deny = admit({ ...base, cpid: claudePid(), tuid: h.tool_use_id, type: i.subagent_type || 'general-purpose',
-        desc: clip(i.description, 300), brief: clip(i.prompt, 4000), bg: !!i.run_in_background });
+      const call = { ...base, cpid: claudePid(), tuid: h.tool_use_id, type: i.subagent_type || 'general-purpose',
+        desc: clip(i.description, 300), brief: clip(i.prompt, 4000), bg: !!i.run_in_background };
+      const deny = remote ? await remoteAdmit(call, remote) : admit(call);
       if (deny) {
         fs.writeSync(1, JSON.stringify({ hookSpecificOutput: {
           hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: deny } }));
@@ -217,8 +303,10 @@ function handle(h) {
 if (require.main === module) {
   let input = '';
   process.stdin.on('data', (d) => (input += d));
-  process.stdin.on('end', () => {
-    try { handle(JSON.parse(input)); } catch { /* never break the session */ }
+  process.stdin.on('end', async () => {
+    let remote = null;
+    try { remote = lib.remoteConfig(); await handle(JSON.parse(input), remote); } catch { /* never break the session */ }
+    try { if (remote) await flush(remote); } catch { /* never break the session */ }
     process.exit(0);
   });
 } else {
