@@ -1,7 +1,8 @@
 # Traces the Milwaukee hall logo (white on red) from a reference picture into logo-paths.mjs (the build never runs this).
 #   pip install potracer pillow numpy
 #   python3 themes/milwaukee-lab/trace-logo.py <picture> themes/milwaukee-lab/logo-paths.mjs
-# The picture (1920x1080, the logo centred) is not in the repo. White is green > 140; the logo is scaled to a
+# The picture (1920x1080, the logo centred: Milwaukee's round values logo, white on red, as the user supplied it
+# on 2026-12-10) is not in the repo: it is Milwaukee's trademark; any such picture of the logo traces the same way. White is green > 140; the logo is scaled to a
 # RADIUS-unit circle around its centre, in fifths of a scene unit so every number is an integer (drawn in scale(.2)),
 # and split into MARK (inside 0.64 of the radius: wordmark and bolt) and RING (the values around it).
 import re, sys

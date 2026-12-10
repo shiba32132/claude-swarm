@@ -9,6 +9,7 @@ in two:
 | `tools/kit/` | the harness, the same for every theme |
 | `themes/<id>/` | one theme's art and stories |
 | `tools/build-scene.mjs` | the entry: `node tools/build-scene.mjs [id]` (default `cho-saigon`) |
+| `themes/milwaukee-lab/trace-logo.py` | milwaukee-lab only: traces the hall logo from a picture into `logo-paths.mjs` (run by hand; the build only reads the result) |
 
 Nothing in `tools/` or `themes/` ships to the app at run time; only the generated `hooks/<file>.ts` does.
 
