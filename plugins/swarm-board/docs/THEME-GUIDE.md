@@ -33,9 +33,13 @@ flip)` and `cls(class, svg)` place things without adding needless `<g>`s.
 **Parts and outfits.** `people({ palette, adult, kid, usual })` (`kit/body.mjs`) draws every body once in `<defs>`
 from parts: heads (front and back rows per head kind: `hair`, `hat`, `bun` in cho-saigon), a torso, shorts or a dress
 hem, and two leg frames; a kid has its own smaller set. Parts stack bottom-up (legs, hem, torso, head), centred on
-x 0 with the feet on y 0. In the rows, `t`, `l` and `a` are the outfit colors (top, legs, hair): they become
-`var(--t)` etc., so one drawing serves everyone. `who(kind, top, legs, hair, dress)` then gives a person:
-`fw`/`bw` walking (front/back), `fs`/`bs` standing, `top` (head and torso, for riders), `sit(stool)`, `wrap(svg)`
+x 0 with the feet on y 0. Limits: the hem (shorts or dress) is one row, every head kind has as many rows as the
+first one, and the kid is the only second body size (`h`, the height, is worked out from the rows).
+In the rows, `t`, `l` and `a` are the outfit colors (top, legs, hair): they become `var(--t)` etc., so one drawing serves everyone; other `var(--x)` colors in rows get a stroke rule only for `--u` and
+`--v` (`.U`, `.V`, set by the drawing's wrapper: cho-saigon's parasols), so name any other one in `css.day`, e.g.
+`.W{stroke:var(--w)}`. `who(kind, top, legs, hair, dress)` then gives a person: `kind` is a head kind, or `'kid'`
+for a kid; `top`, `legs` and `hair` are hex colors (legs and hair default to `usual`); `dress` is a boolean (adults
+only). It returns `fw`/`bw` walking (front/back), `fs`/`bs` standing, `top` (head and torso, for riders), `sit(stool)`, `wrap(svg)`
 (sets the colors) and `style`. `still(p, x, y, flip)` and `seated(p, x, y, flip, stool)` place them. Animals and
 other characters are plain sprites wrapped in `pp()` so the night rule can dim them; `legs(frames, map, x, y)` gives
 any sprite walking legs.
@@ -54,15 +58,18 @@ away from the text.
 - `walker(person, opts)` is an actor with the person's walking poses; `opts.carry` is held, turning with them.
 - `blink(svg, windows, dur)` shows something only in some windows of a loop; `bob(svg)` bobs it; `anim(rule, frames)`
   is the raw form (`@` in the rule stands for the keyframes' name).
-- `bubbles(icons)` draws speech bubbles with 5 × 3 icons for `<defs>`; `bubble(name, h)` shows one over someone
-  `h` units tall (12 for an adult, 9 for a kid).
+- `bubbles(icons)` draws white speech bubbles with 5 × 3 icons (rows of palette characters) for `<defs>`;
+  `bubble(name, h)` already sits just above the head of someone `h` units tall (default 12, cho-saigon's adult; pass
+  `p.h`), so place it at the person's feet: `at(x, y, bubble('ask'))`, or in an actor's `shows`.
 
 **Modes: clearing the middle for the chat.** Each scene is built three times: `normal` (the day goes on), `out`
 (whoever is in the middle walks off to the side edges and waits) and `back` (they walk home), `OUT_DUR` (2.5 s)
 each. The mod switches mode while text appears. A theme only has to route anyone who crosses the middle through
-the kit: `central(make, opts)` (or `stroll(p, from, to, speed)` for a straight walk, `hang(p, x, y, facing, svg)`
-for someone who stands still) does the normal story in `normal` and the walk aside otherwise. Read `MODE` to drop
-props that make no sense while the crowd is away (cho-saigon drops the skipping rope).
+the kit: `central(make, opts)` does the normal story `make(opts)` in `normal` and the walk aside otherwise.
+Shortcuts: `stroll(p, from, to, speed, delay)` walks a straight line forever at `speed` units per second, `delay`
+seconds into its loop (negative starts it part-way, so walkers don't bunch up); `hang(p, x, y, facing, svg)` is for
+someone who stays put: `svg` is their whole drawing in `normal` (e.g. `still(p, x, y)` plus bubbles), not an overlay,
+and in the other modes the kit walks `p` aside from x, y. Import `MODE` from `kit/motion.mjs` to drop props that make no sense while the crowd is away (cho-saigon drops the skipping rope).
 
 **The agent market corner.** `hooks/register.tsx` (`marketSvg`) draws a stall per agent over the scene's top-left
 corner (99 × 94 units from y 16) using drawings the theme must provide with fixed ids: `mst` (the stall), `mi`
@@ -93,7 +100,9 @@ warns when a scene passes 43,600. To save room: draw each body or thing once in 
    `SCENE_OUT`, `SCENE_BACK`, and previews in `tools/preview-<id>-<mode>.svg` (ignored by git; open them in a
    browser, in light and dark mode). Commit the generated file; never edit it by hand.
 4. **Registry.** In `hooks/register.tsx`, import the new scene module and add an entry to `THEMES`
-   (`{ id, label, aliases, look, base }`). The `label` is what the ▾ picker and `/swarm-board theme` list show;
+   (`{ id, label, aliases, look, base }`). `base` and `look` are the theme's own `ThemeSetArgs`, made like
+   cho-saigon's `BASE` and `LOOK`: `base` is its colors (from `makeColors` and a palette like `hooks/palette.js`'s
+   `DEF`) plus its `backdrop`; `look` is `base` plus `style` (fonts, the message bubble), used when the app takes it. The `label` is what the ▾ picker and `/swarm-board theme` list show;
    `aliases` are short names the command accepts. Today `backdrop()` reads one `SCENES` map (cho-saigon's) and
    `ALT` texts: the second scene theme is the time to give `Theme` its own `scenes` and `alt` and have `backdrop()`
    use the current theme's.

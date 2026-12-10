@@ -18,7 +18,7 @@ const pose = (id, parts) => (POSE_DEFS.set(id, `<g id="${id}">${parts}</g>`), us
 // Set by people(): the drawings of every body part, and the usual legs and hair (set once on the whole scene).
 export let PEOPLE_DEFS = ''
 export let USUAL = {}
-let VAR = {}, usual = {}
+let VAR = {}, usual = {}, H = {}
 
 // Every body is drawn once in <defs>, colored by --t (top), --l (legs), --a (hair), and reused with <use>.
 // Bodies are put together from parts: a head (front H, back K), the shared torso, and shorts or a dress hem;
@@ -32,11 +32,13 @@ export function people({ palette, adult, kid, usual: u0 }) {
   const g = (id, svg) => `<g id="${id}">${svg}</g>`
   const u = (...ids) => ids.map(id => `<use href="#${id}"/>`).join('')
   // each part is stacked on the ones below it: legs, then shorts, torso and head
+  // (the hem, shorts or dress, is one row; every head kind has as many rows as the first)
   const place = (p, head) => {
     const x = -p.torso[0].length / 2, l = p.legs[0].length, t = l + 1 + p.torso.length
-    return { x, legs: -l, hem: -l - 1, torso: -t, head: -t - head }
+    return { x, legs: -l, hem: -l - 1, torso: -t, head: -t - head, h: t + head }
   }
   const A = place(adult, Object.values(adult.heads)[0][0].length), K = place(kid, kid.head.length)
+  H = { adult: A.h, kid: K.h }
   let d = g('to', grid(adult.torso, VAR, A.x, A.torso)) + g('sh', grid(adult.shorts, VAR, A.x, A.hem)) + g('dr', grid(adult.dress, VAR, A.x, A.hem))
   for (const [kind, [front, back]] of Object.entries(adult.heads)) {
     d += g(kind + 'H', grid(front, VAR, A.x, A.head)) + g(kind + 'K', grid(back, VAR, A.x, A.head))
@@ -74,13 +76,13 @@ export function who(kind, t, l = usual.l, a = usual.a, dress = false) {
   const [A, B] = kid ? ['KA', 'KB'] : ['LA', 'LB']
   const walk = use(A, 'fa') + use(B, 'fb')
   return { f: use(k + 'F'), b: use(k + 'B'), fw: pose(k + 'W', use(k + 'F') + walk), bw: pose(k + 'V', use(k + 'B') + walk),
-    fs: pose(k + 'S', use(k + 'F') + use(A)), bs: pose(k + 'R', use(k + 'B') + use(A)), top: use(kid ? 'kidT' : kind + 'T'), sit, wrap, style, h: kid ? 9 : 12 }
+    fs: pose(k + 'S', use(k + 'F') + use(A)), bs: pose(k + 'R', use(k + 'B') + use(A)), top: use(kid ? 'kidT' : kind + 'T'), sit, wrap, style, h: kid ? H.kid : H.adult }
 }
 export const still = (p, x, y, flip = false) => at(x, y, p.wrap(p.fs), flip)
 export const seated = (p, x, y, flip = false, stool = usual.stool) => at(x, y, p.sit(stool), flip)
 
-// Speech bubbles over a 12-unit-tall head, each with a 5x3 icon: bubbles(icons) draws them for <defs>,
-// bubble(name, h) shows one over someone h units tall.
-export const bubbles = icons => `<g id="bu">${grid(['.zzzzzzz.', 'zzzzzzzzz', 'zzzzzzzzz', 'zzzzzzzzz', '.zzzzzzz.', '...zz....', '...z.....'], {}, -4, -21)}</g>` +
+// Speech bubbles, white, each with a 5x3 icon in palette characters: bubbles(icons) draws them for <defs>,
+// bubble(name, h) shows one just above the head of someone h units tall (drawn for 12, moved for any other h).
+export const bubbles = icons => `<g id="bu">${grid(['.zzzzzzz.', 'zzzzzzzzz', 'zzzzzzzzz', 'zzzzzzzzz', '.zzzzzzz.', '...zz....', '...z.....'], { z: '#ffffff' }, -4, -21)}</g>` +
   Object.entries(icons).map(([k, rows]) => `<g id="i${k}"><use href="#bu"/>${grid(rows, {}, -2, -20)}</g>`).join('')
 export const bubble = (icon, h = 12) => `<use${h === 12 ? '' : ` y="${12 - h}"`} href="#i${icon}"/>`
