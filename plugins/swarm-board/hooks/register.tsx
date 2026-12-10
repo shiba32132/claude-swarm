@@ -259,6 +259,8 @@ let maxWaitMs = 0
 let sessionId = ''
 let seen = ''
 let marketSeen = 'null'
+// What the last Backdrop render handed this plugin, for /swarm-board to report ('' until one arrives).
+let backdropSeen = ''
 
 // The newest MAX_READ of a JSONL file as events; [] when missing. `fresh` false: ignore it, and so a copy of
 // the other machines' events older than REMOTE_FRESH_MS (sync stopped, queue unreachable) shows nothing.
@@ -340,7 +342,9 @@ export const register: Register = on => {
     const r = await $.ui.open({ id: PANE, title: TITLE })
     await refresh($)
     // 0.1.5: say what the surface answered, so an empty pane can be told apart from an unplaced one
-    return { text: r.isPlaced ? 'Swarm pane opened (0.1.10).' : `Swarm pane not placed (0.1.10): ${r.reason}` }
+    const busy = await read($, market)
+    const corner = `market: ${busy ? `${busy.length} busy` : 'no swarm log'}; backdrop: ${backdropSeen || 'never rendered here'}`
+    return { text: r.isPlaced ? `Swarm pane opened (0.1.11). ${corner}` : `Swarm pane not placed (0.1.11): ${r.reason}. ${corner}` }
   })
 
   on('ui.render', { component: 'Pane' }, async ($, e) => {
@@ -529,7 +533,10 @@ export const register: Register = on => {
   // The agent market in the top-left corner of cho-saigon's backdrop, over its scene: a busy slot's stall stands
   // empty, an idle one's seller is back. Any other backdrop, or no swarm log, is passed on untouched.
   on('ui.render', { component: 'Backdrop' }, async ($, e, next) => {
-    if (e.props.plugin !== 'cho-saigon' || (e.surface !== 'desktop' && e.surface !== 'mobile')) return next(e)
+    backdropSeen = `plugin=${String(e.props.plugin)} scene=${String(e.props.scene)} surface=${e.surface}`
+    // The app may name the theme with its marketplace (e.g. cho-saigon@cho-saigon-local).
+    const theme = String(e.props.plugin ?? '').split('@')[0]
+    if (theme !== 'cho-saigon' || (e.surface !== 'desktop' && e.surface !== 'mobile')) return next(e)
     const busy = await read($, market)
     if (!busy) return next(e)
     const base = await next(e)
