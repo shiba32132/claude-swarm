@@ -211,62 +211,34 @@ export function build(events: Ev[], now: number, maxWaitMs = DEFAULT_MAX_WAIT_S 
   return { agents, tasks }
 }
 
-// ---------- the agent market: one stall per roster slot, in the scene's pixel style and palette ----------
+// ---------- the agent market: one stall per roster slot, at the crowd's own scale ----------
+// The stalls are drawn in scene units (480 by 300, sliced like the scene but anchored top-left so the corner is
+// never cropped), from drawings the scene keeps for them (tools/build-scene.mjs, "the agent market's kit").
 const INK = '#2a1c14'
-const CELL_W = 46
-const CELL_H = 35
-const MARKET_W = 3 * CELL_W + 4
-const MARKET_H = 3 * CELL_H + 4
-const MARKET_SCALE = 1.5 // CSS pixels per unit
-// A seller in a conical hat (h, brim H), face s, eyes k, shirt t (the slot's roster color); '.' is empty.
-const SELLER = ['...hh...', '..hhhh..', '.hhhhhh.', 'HHHHHHHH', '..kssk..', '..ssss..', '.tttttt.', 'tttttttt']
-const SELLER_COLORS: Record<string, string> = { h: '#ead48e', H: '#b8994d', s: '#e2a676', k: INK }
-const GOODS = ['#f2a33a', '#5aa84a', '#c8322c', '#e8c23a']
+const MARKET_X = 0 // where the block's top-left corner sits, in scene units
+const MARKET_Y = 16 // below the window's title bar
+const CELL_W = 33
+const CELL_H = 31
+// the shoppers' shirts, one per stall
+const SHIRTS = ['#d93a7c', '#5aa84a', '#e07a2a', '#7a4fa0', '#e8c23a', '#2f8f86', '#c8322c', '#3b7fd0', '#f4b6c8']
 
-// The market as a nested <svg> for the scene's top-left corner: one path per color, and for each busy slot
-// a stall with no seller, its goods under a cloth.
+// The market as a nested <svg> over the scene: for each slot a stall in the slot's color with its name. An idle
+// stall has its seller, who haggles with a passing shopper; a busy one (the agent is working) has its goods under
+// a cloth, and the shopper who comes by finds no one. Visits are staggered so the stalls don't move in step.
 export function marketSvg(busy: readonly string[]): string {
-  const paths = new Map<string, number[][]>()
-  const px = (color: string, x: number, y: number, w: number, h: number) => paths.set(color, [...(paths.get(color) ?? []), [x, y, w, h]])
-  let labels = ''
-  px(INK, 0, 0, MARKET_W, MARKET_H)
-  px('#e6d7b6', 1, 1, MARKET_W - 2, MARKET_H - 2)
+  let stalls = '', labels = ''
   ROSTER.flatMap(r => r.slots.map(name => ({ name, color: r.color }))).forEach(({ name, color }, i) => {
-    const x = 2 + (i % 3) * CELL_W
-    const y = 2 + Math.floor(i / 3) * CELL_H
-    px(INK, x + 1, y + 1, 44, 8) // awning, striped in the slot's color
-    px('#f2efe6', x + 2, y + 2, 42, 6)
-    for (let j = 0; j < 7; j += 2) px(color, x + 2 + j * 6, y + 2, 6, 6)
-    px('#7a4a24', x + 3, y + 9, 1, 10)
-    px('#7a4a24', x + 42, y + 9, 1, 10)
-    if (busy.includes(name)) {
-      px('#9aa3a8', x + 5, y + 16, 36, 3) // the goods under a cloth: the seller is away
-      px('#c9d6dc', x + 6, y + 16, 34, 2)
-    } else {
-      SELLER.forEach((row, dy) => row.replace(/([^.])\1*/g, (run, c: string, dx: number) =>
-        (px(c === 't' ? color : SELLER_COLORS[c]!, x + 19 + dx, y + 11 + dy, run.length, 1), run)))
-      GOODS.forEach((g, j) => px(g, x + [6, 11, 30, 35][j]!, y + 17, 3, 2))
-    }
-    px(INK, x + 2, y + 19, 42, 7) // counter
-    px('#b07a3c', x + 3, y + 20, 40, 5)
-    px('#d8a24a', x + 3, y + 20, 40, 1)
-    px(INK, x + 2, y + 27, 42, 7) // name plate
-    px('#f2efe6', x + 3, y + 28, 40, 5)
-    labels += `<text x="${x + 23}" y="${y + 32.2}">${name}</text>`
+    const x = (i % 3) * CELL_W
+    const y = Math.floor(i / 3) * CELL_H
+    const away = busy.includes(name)
+    stalls += `<g transform="translate(${x},${y})" style="--u:${color};--t:${color};--d:-${(i * 7) % 24}s">` +
+      `<use href="#mst"/><use href="#${away ? 'mb' : 'mi'}"/>` +
+      `<use class="mq" x="3" y="31" style="--t:${SHIRTS[i % SHIRTS.length]}" href="#${away ? 'mlook' : 'mbuy'}"/></g>`
+    labels += `<text x="${x + 16.5}" y="${y + 5.3}">${name}</text>`
   })
-  return `<svg x="0" y="0" viewBox="0 0 ${MARKET_W} ${MARKET_H}" ` +
-    `width="${MARKET_W * MARKET_SCALE}" height="${MARKET_H * MARKET_SCALE}" shape-rendering="crispEdges">` +
-    [...paths].map(([c, rs]) => {
-      // a rectangle one unit high is a stroked line through its middle, the rest are filled; each moves
-      // from where the last one ended (a filled one's corner, a line's far end)
-      let fill = '', line = '', f = [0, 0], l = [0, 0]
-      for (const [x, y, w, h] of rs as [number, number, number, number][]) {
-        if (h === 1) { line += `m${x - l[0]} ${y - l[1]}h${w}`; l = [x + w, y] }
-        else { fill += `m${x - f[0]} ${y - f[1]}h${w}v${h}h${-w}z`; f = [x, y] }
-      }
-      return (fill ? `<path fill="${c}" d="${fill}"/>` : '') + (line ? `<path stroke="${c}" d="${line.replace(/^m(-?\d+) (-?\d+)/, (_, a, b) => `M${a} ${+b + 0.5}`)}"/>` : '')
-    }).join('') +
-    `<g font-family="monospace" font-size="5" font-weight="bold" text-anchor="middle" fill="${INK}">${labels}</g></svg>`
+  return `<svg viewBox="0 0 480 300" preserveAspectRatio="xMinYMin slice" width="100%" height="100%">` +
+    `<g transform="translate(${MARKET_X},${MARKET_Y})"><rect class="bg" width="${3 * CELL_W}" height="${3 * CELL_H + 1}"/>${stalls}` +
+    `<g font-family="monospace" font-size="4.8" font-weight="bold" text-anchor="middle" fill="${INK}">${labels}</g></g></svg>`
 }
 
 // ---------- the cho-saigon look ----------

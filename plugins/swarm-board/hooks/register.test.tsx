@@ -338,13 +338,23 @@ test('the backdrop stays under 46,000 characters, every mode and every slot busy
   }
 })
 
-test('marketSvg(): a seller per idle slot, small and pure vector', () => {
+test('marketSvg(): a seller per idle slot, small and pure vector, drawn from the scene\'s own sprites', () => {
   const all = marketSvg([])
   const none = marketSvg(SLOTS)
   expect(all.length).toBeLessThan(20_000)
-  expect(all).toContain('#ead48e') // the sellers' hats
-  expect(none).not.toContain('#ead48e')
-  expect(/href|url\(|data:|<image|&#|<style|<\?|\\\\/.test(all)).toBe(false)
+  expect(all.match(/href="#mi"/g)).toHaveLength(SLOTS.length) // a seller at every idle stall
+  expect(none.match(/href="#mb"/g)).toHaveLength(SLOTS.length) // goods under a cloth at every busy one
+  expect(none).not.toContain('href="#mi"')
+  for (const svg of [all, none]) {
+    // only links to the scene's own drawings
+    expect(svg.match(/href="[^"]*"/g)?.every(h => /^href="#\w+"$/.test(h))).toBe(true)
+    expect(/url\(|data:|<image|&#|<style|<\?|\\\\|xlink/.test(svg)).toBe(false)
+  }
+  // every drawing it uses is in every mode of the scene
+  for (const shown of ['normal', 'out', 'back'] as const) {
+    const scene = backdropSvg(shown, null).source
+    for (const [, id] of (all + none).matchAll(/href="#(\w+)"/g)) expect(scene).toContain(`id="${id}"`)
+  }
 })
 
 test('session.start sets the cho-saigon look: colors, the scene and the calico cat bubble', async ($, on) => {
