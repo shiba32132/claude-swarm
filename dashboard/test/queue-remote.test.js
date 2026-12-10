@@ -321,3 +321,13 @@ test('board: sync.pull pages past this host\'s events and keeps only the others\
     await assert.rejects(sync.pull({ url: q.url, token: 'wrong' }, 0, 'me'), /HTTP 401/);
   } finally { q.close(); }
 });
+
+test('board: sync waits longer while nothing changes (10 -> 20 -> 40 -> 60 s) and drops back on any change', () => {
+  const { nextWait } = require('../sync');
+  const waits = [];
+  let w = 10e3;
+  for (let i = 0; i < 5; i++) waits.push((w = nextWait(w, false, 10e3)));
+  assert.deepEqual(waits, [20e3, 40e3, 60e3, 60e3, 60e3]);
+  assert.equal(nextWait(60e3, true, 10e3), 10e3);
+  assert.equal(nextWait(90e3, false, 90e3), 90e3); // a base above the cap is kept
+});

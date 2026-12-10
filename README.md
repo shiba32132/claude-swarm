@@ -146,7 +146,8 @@ chỉ ghi url (`--queue-url` không kèm token), còn token đặt làm network 
 - Một bảng cho mọi máy: `sync.js` (hook tự bật, mỗi máy một tiến trình) cứ 10 giây (`SWARM_SYNC_MS`, tối thiểu 5000)
   lấy sự kiện của các máy khác (`GET /events`, bỏ sự kiện của chính máy này) vào `~/.claude/swarm/remote-events.jsonl`.
   Pane, status line và web dashboard gộp file đó với log cục bộ, nên mọi phiên thấy cùng số agent bận/đang chờ và cùng
-  danh sách task. Tiến trình của máy khác chỉ kết thúc khi máy đó báo (`proc_gone`), không kiểm tra pid ở máy này. Bản
+  danh sách task. Khi không có gì mới (server không có sự kiện mới, log máy này không đổi) sync giãn nhịp gấp đôi mỗi
+  lần, tối đa 60 giây; có hoạt động là quay lại 10 giây. Tiến trình của máy khác chỉ kết thúc khi máy đó báo (`proc_gone`), không kiểm tra pid ở máy này. Bản
   sao cũ hơn 90 giây (server không trả lời, sync đã dừng) bị bỏ qua: bảng chỉ hiện máy này. Sync tự dừng khi server
   không trả lời 5 phút hoặc máy này không có hoạt động 2 giờ; lần gọi hook sau bật lại. `SWARM_SYNC=0`: không bật.
 - Tắt: xoá `~/.claude/swarm/remote.json`. Lộ token: chạy lại `wrangler secret put SWARM_QUEUE_TOKEN` và cài lại các máy.
@@ -190,9 +191,9 @@ Dùng `HTTPS_PROXY` nếu có. Trên Windows: `%LOCALAPPDATA%\nodejs\node.exe ne
 - Hàng đợi chưa giữ chỗ khi agent đã trả lời xong nhưng task chạy nền (`run_in_background`) của nó vẫn chạy: SubagentStop
   không cho biết task nền thuộc agent nào.
 - Từ chối trong hộp thoại xin quyền của chính bạn có thể không kích hoạt `PermissionDenied`; khi đó chỗ được trả sau 60 giây.
-- Bảng chung (`sync.js`): mỗi máy đang hoạt động gửi khoảng 8.600 request/ngày (10 giây một lần), cộng các lần hỏi lại
-  `/admit` khi đang chờ. Gói miễn phí của Durable Objects cho 100.000 request/ngày, đủ cho khoảng 10 máy chạy liên tục;
-  nhiều máy hơn thì tăng `SWARM_SYNC_MS`. Bảng của máy khác trễ tối đa một chu kỳ sync; trên web dashboard dòng Lead hiện
+- Bảng chung (`sync.js`): mỗi máy gửi tối đa khoảng 8.600 request/ngày khi bận liên tục (10 giây một lần), khoảng 1.500
+  khi rảnh (60 giây một lần), cộng các lần hỏi lại `/admit` khi đang chờ. Gói miễn phí của Durable Objects cho 100.000
+  request/ngày; nhiều máy cùng bận hơn thì tăng `SWARM_SYNC_MS`. Bảng của máy khác trễ tối đa một chu kỳ sync; trên web dashboard dòng Lead hiện
   model `—` (model của Lead chỉ hiện trong pane, theo đúng phiên đang xem).
 - `--no-default-lead` không tắt lời nhắc Lead: lời nhắc vẫn chạy trừ khi dùng `--no-lead-reminder`. Lời nhắc không áp dụng cho
   phiên khởi động bằng `--agent` khác `lead`.

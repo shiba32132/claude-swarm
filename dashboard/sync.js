@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Shared queue -> this machine's board: copies the events of every OTHER machine (GET /events) to
 // remote-events.jsonl every SWARM_SYNC_MS (default 10 s), where lib.allEvents() merges them into what the pane,
-// status line and dashboard show. One per machine (sync.pid); hook.js starts it. It stops by itself when the
+// status line and dashboard show. While nothing changes (no new remote events, local log untouched) the wait
+// doubles up to 60 s, and the first change brings it back to SWARM_SYNC_MS. One per machine (sync.pid); hook.js starts it. It stops by itself when the
 // shared queue is not configured, has not answered for 5 min, or this machine has been quiet for 2 h (the next
 // hook call restarts it; SWARM_SYNC=0: never).
 // An unreachable queue only lets the copy go stale, and readers then show this machine alone.
@@ -16,7 +17,10 @@ const IDLE_MS = 2 * 3600e3;
 const GIVE_UP_MS = 5 * 60e3;
 const MAX_FILE = 4 * 1024 * 1024; // past this the copy keeps its newer half
 const PAGE = 5000; // the server's most events per reply
-const pullMs = () => Math.max(Number(process.env.SWARM_SYNC_MS) || 10e3, 5e3); // ~8.6k requests/day per machine
+const pullMs = () => Math.max(Number(process.env.SWARM_SYNC_MS) || 10e3, 5e3); // ~8.6k requests/day per busy machine
+const IDLE_MAX_MS = 60e3; // under the readers' 90 s staleness limit, as each pull touches the copy
+// Wait before the next pull: the base after any change, else double the last wait (at most IDLE_MAX_MS, never under base).
+const nextWait = (prev, changed, base = pullMs()) => (changed ? base : Math.max(base, Math.min(prev * 2, IDLE_MAX_MS)));
 
 const readPid = () => { try { return Number(fs.readFileSync(PID, 'utf8')) || 0; } catch { return 0; } };
 // pid of a running sync of this machine, or 0
@@ -40,7 +44,7 @@ async function pull(cfg, since, host = lib.hostId()) {
   return { events, since };
 }
 
-// One pull into the copy: rewritten when `fresh`, else appended (or only touched, so readers know it is current).
+// One pull into the copy; resolves the number of new events: rewritten when `fresh`, else appended (or only touched, so readers know it is current).
 async function step(cfg, st) {
   const fresh = st.fresh;
   const r = await pull(cfg, fresh ? Date.now() - WINDOW_MS : st.since);
@@ -54,6 +58,7 @@ async function step(cfg, st) {
     const keep = lib.readEvents(MAX_FILE / 2, lib.REMOTE_EVENTS);
     fs.writeFileSync(lib.REMOTE_EVENTS, keep.map((e) => JSON.stringify(e) + '\n').join(''));
   }
+  return r.events.length;
 }
 
 async function main() {
@@ -64,16 +69,21 @@ async function main() {
   const started = Date.now();
   const st = { fresh: true, since: 0 };
   let ok = started;
+  let wait = pullMs();
+  let seen = 0; // local log mtime at the previous pull
   try {
     for (;;) {
       if (readPid() !== process.pid) return; // another sync took over
-      let last = started;
-      try { last = Math.max(last, fs.statSync(lib.EVENTS).mtimeMs); } catch { /* no log yet */ }
-      if (Date.now() - last > IDLE_MS) return;
-      try { await step(cfg, st); ok = Date.now(); } catch { // unreachable: the copy goes stale, readers fall back to local
+      let mtime = 0;
+      try { mtime = fs.statSync(lib.EVENTS).mtimeMs; } catch { /* no log yet */ }
+      if (Date.now() - Math.max(started, mtime) > IDLE_MS) return;
+      let changed = mtime !== seen;
+      seen = mtime;
+      try { changed = (await step(cfg, st)) > 0 || changed; ok = Date.now(); } catch { // unreachable: the copy goes stale, readers fall back to local
         if (Date.now() - ok > GIVE_UP_MS) return;
       }
-      await new Promise((res) => setTimeout(res, pullMs()));
+      wait = nextWait(wait, changed);
+      await new Promise((res) => setTimeout(res, wait));
     }
   } finally {
     if (readPid() === process.pid) try { fs.unlinkSync(PID); } catch { /* ignore */ }
@@ -81,4 +91,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(() => {}).then(() => process.exit(0));
-else module.exports = { pull, step, running, PID };
+else module.exports = { pull, step, running, nextWait, PID };
