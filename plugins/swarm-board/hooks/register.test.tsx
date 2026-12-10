@@ -296,11 +296,11 @@ test('the backdrop is one Svg: the market scene, with a stall per slot only when
 })
 
 // The engine's answers for a session, minus the clock (mock.clock answers it) and with no log when `log` is false.
-const quiet = (on: any, log: boolean) => {
+const quiet = (on: any, log: boolean, cloud = false) => {
   on('command.register', () => ({ value: { command: 'swarm-board' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
-  on('env.get', (_: unknown, e: any) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
+  on('env.get', (_: unknown, e: any) => ({ value: e.name === 'HOME' ? '/home/me' : cloud && e.name === 'CLAUDE_CODE_REMOTE' ? 'true' : undefined }))
   on('fs.stat', (_: unknown, e: any) => {
     if (!log || e.path.endsWith('remote-events.jsonl')) throw new Error('ENOENT')
     return { value: { size: LOG.length, mtimeMs: 1, kind: 'file', isLink: false } }
@@ -415,6 +415,24 @@ test('the round shoo icon right of the message box clears the middle for 20 s, t
   expect(await shown(scene)).toBe('back')
   await clock.advance(SCENE_MS + 300)
   expect(await shown(scene)).toBe('normal')
+  await ui.unmount()
+  await scene.unmount()
+})
+
+test('a cloud session draws no shoo icon (its page runs no Client); /swarm-board shoo clears the middle instead', async ($, on) => {
+  quiet(on, true, true)
+  const clock = mock.clock(on)
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+
+  const ui = await $.ui.mount(beside('desktop'))
+  expect(await ui.findAll({ type: 'Client' })).toHaveLength(0)
+  const scene = await $.ui.mount(backdrop('cho-saigon', 'desktop'))
+  expect(await shown(scene)).toBe('normal')
+  const { text } = await $.command.run({ command: 'swarm-board', args: 'shoo' } as never)
+  expect(text).toMatch(/20 s/)
+  expect(await shown(scene)).toBe('out')
+  await clock.advance(20_100)
+  expect(await shown(scene)).toBe('back')
   await ui.unmount()
   await scene.unmount()
 })
