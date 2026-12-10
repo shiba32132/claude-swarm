@@ -382,7 +382,7 @@ const beside = (surface: 'terminal' | 'desktop') => ({
   props: { maxColumns: 20, floatRows: 10, floatColumns: 100, isWorking: false, view: {} },
 }) as const
 
-test('the round shoo icon in the bottom-left corner clears the middle for 20 s, then the crowd comes back', async ($, on) => {
+test('the round shoo icon right of the message box clears the middle for 20 s, then the crowd comes back', async ($, on) => {
   quiet(on, true)
   const clock = mock.clock(on)
   on('prompt.submit', (_, e) => ({ text: e.text }) as never)
@@ -391,11 +391,11 @@ test('the round shoo icon in the bottom-left corner clears the middle for 20 s, 
   const ui = await $.ui.mount(beside('desktop'))
   const scene = await $.ui.mount(backdrop('cho-saigon', 'desktop'))
   expect(await shown(scene)).toBe('normal')
-  // One small icon floating from a cell that takes no room, out to the pane's left edge, at the bottom.
+  // One small icon floating from a cell that takes no room, one column into the gutter right of the message box, at the bottom.
   const boxes = (await ui.findAll({ type: 'Box' })).map(b => b.props)
   const float = boxes.find(b => b.position === 'absolute')
   expect(boxes.some(b => b.width === 0)).toBe(true)
-  expect(float).toMatchObject({ position: 'absolute', right: 96, bottom: 0 })
+  expect(float).toMatchObject({ position: 'absolute', left: 1, bottom: 0 })
   expect(await ui.findAll({ type: 'Client' })).toHaveLength(1)
   expect(await ui.find({ type: 'Text', text: 'shoo' })).toBeUndefined()
 

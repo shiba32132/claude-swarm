@@ -324,7 +324,8 @@ function central(make, opts) {
   const start = inView(along(opts.track, 0)) ? along(opts.track, 0) : along(opts.track, 50)
   const left = start[0] < CHAT_MID
   const slot = sideSlot++
-  const edge = [left ? 146 + (slot % 4) * 7 : 418 + (slot % 3) * 8, Math.max(70, Math.min(290, start[1]))]
+  // the left side waits in the free corner under the agent market
+  const edge = left ? [12 + (slot % 5) * 14, Math.max(130, Math.min(290, start[1]))] : [418 + (slot % 3) * 8, Math.max(70, Math.min(290, start[1]))]
   const out = left ? 'l' : 'r', inward = left ? 'r' : 'l'
   if (MODE === 'out') {
     return make({ ...opts, shows: [], once: true, delay: 0, dur: OUT_DUR,
@@ -573,9 +574,9 @@ function stories() {
 
   // L. the lottery-ticket seller does the rounds
   s += central(o => walker(who('hair', C.y, C.n, C.A), o), {
-    track: [[0, 300, 300, 'u'], [20, 300, 230, 'u'], [21, 300, 230, 'r'], [26, 300, 230, 'r'], [40, 360, 200, 'r'], [46, 360, 200, 'l'], [62, 300, 110, 'l'], [68, 300, 110, 'l'], [84, 150, 140, 'l'], [90, 150, 140, 'r'], [100, 300, 300, 'r']],
-    dur: 36, carry: grid(['zyz', 'yzy'], {}, 4, -8),
-    shows: [[bubble('money'), [[21, 26], [40, 46], [62, 68], [84, 90]]]] })
+    track: [[0, 300, 300, 'u'], [20, 300, 230, 'u'], [21, 300, 230, 'r'], [26, 300, 230, 'r'], [40, 360, 200, 'r'], [46, 360, 200, 'l'], [62, 300, 110, 'l'], [66, 300, 110, 'l'], [80, 40, 150, 'l'], [84, 40, 150, 'r'], [100, 300, 300, 'r']],
+    dur: 50, carry: grid(['zyz', 'yzy'], {}, 4, -8),
+    shows: [[bubble('money'), [[21, 26], [40, 46], [62, 66], [80, 84]]]] })
 
   // N. a young man buys flowers for someone (10s)
   {
@@ -600,8 +601,8 @@ function stories() {
   {
     const balloon = rect(3, -16, 1, 8, C.g) + at(3, -19, disc(3, C.r, C.r, 1, 1.2)) + rect(2, -21, 1, 1, '#ffffff')
     s += central(o => walker(who('kid', C.u, C.d), o), {
-      track: [[0, 150, 200, 'r'], [25, 300, 180, 'r'], [40, 330, 240, 'r'], [50, 330, 240, 'l'], [75, 180, 260, 'l'], [90, 140, 230, 'u'], [100, 150, 200, 'u']],
-      dur: 20, carry: balloon })
+      track: [[0, 150, 200, 'r'], [25, 300, 180, 'r'], [40, 330, 240, 'r'], [50, 330, 240, 'l'], [70, 150, 270, 'l'], [84, 40, 250, 'l'], [86, 40, 250, 'r'], [100, 150, 200, 'u']],
+      dur: 24, carry: balloon })
   }
 
   // ---------- the middle of the market: only people, so they can step aside for the chat ----------
