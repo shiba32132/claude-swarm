@@ -171,6 +171,9 @@ function handle(h) {
       if (h.source === 'resume') lib.append({ ev: 'session_end', ...base, reason: 'resumed' });
       break;
     case 'UserPromptSubmit': {
+      // A subagent's hand-back arrives as a prompt too: not a new Lead turn (it would fake Lead tasks and
+      // make a queued call of this session look cancelled, i.e. run without a slot).
+      if (/^\s*<agent-message from=/.test(String(h.prompt || ''))) break;
       const ts = Date.now();
       fs.mkdirSync(lib.STATE_DIR, { recursive: true });
       fs.writeFileSync(stateFile(sid), JSON.stringify({ start: ts }));
