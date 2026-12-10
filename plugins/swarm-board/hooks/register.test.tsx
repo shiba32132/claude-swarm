@@ -331,9 +331,10 @@ test('another theme\'s backdrop, and the terminal, are passed on', async ($, on)
   }
 })
 
-test('the backdrop stays well under the engine\'s 131,072 characters, every mode and every slot busy or idle', () => {
+// desktop rewrites a still scene at up to about twice its length, and holds a heavy one still: keep it light
+test('the backdrop stays under 40,000 characters, every mode and every slot busy or idle', () => {
   for (const shown of ['normal', 'out', 'back'] as const) {
-    for (const busy of [[], SLOTS, null]) expect(backdropSvg(shown, busy).source.length).toBeLessThan(110_000)
+    for (const busy of [[], SLOTS, null]) expect(backdropSvg(shown, busy).source.length).toBeLessThan(40_000)
   }
 })
 

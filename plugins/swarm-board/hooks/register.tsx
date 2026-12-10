@@ -226,9 +226,8 @@ const GOODS = ['#f2a33a', '#5aa84a', '#c8322c', '#e8c23a']
 // The market as a nested <svg> for the scene's top-left corner: one path per color, and for each busy slot
 // a stall with no seller, its goods under a cloth.
 export function marketSvg(busy: readonly string[]): string {
-  const paths = new Map<string, string>()
-  const px = (color: string, x: number, y: number, w: number, h: number) =>
-    paths.set(color, (paths.get(color) ?? '') + `M${x} ${y}h${w}v${h}h${-w}z`)
+  const paths = new Map<string, number[][]>()
+  const px = (color: string, x: number, y: number, w: number, h: number) => paths.set(color, [...(paths.get(color) ?? []), [x, y, w, h]])
   let labels = ''
   px(INK, 0, 0, MARKET_W, MARKET_H)
   px('#e6d7b6', 1, 1, MARKET_W - 2, MARKET_H - 2)
@@ -236,16 +235,16 @@ export function marketSvg(busy: readonly string[]): string {
     const x = 2 + (i % 3) * CELL_W
     const y = 2 + Math.floor(i / 3) * CELL_H
     px(INK, x + 1, y + 1, 44, 8) // awning, striped in the slot's color
-    for (let j = 0; j < 7; j++) px(j % 2 ? '#f2efe6' : color, x + 2 + j * 6, y + 2, 6, 6)
+    px('#f2efe6', x + 2, y + 2, 42, 6)
+    for (let j = 0; j < 7; j += 2) px(color, x + 2 + j * 6, y + 2, 6, 6)
     px('#7a4a24', x + 3, y + 9, 1, 10)
     px('#7a4a24', x + 42, y + 9, 1, 10)
     if (busy.includes(name)) {
       px('#9aa3a8', x + 5, y + 16, 36, 3) // the goods under a cloth: the seller is away
       px('#c9d6dc', x + 6, y + 16, 34, 2)
     } else {
-      SELLER.forEach((row, dy) => [...row].forEach((c, dx) => {
-        if (c !== '.') px(c === 't' ? color : SELLER_COLORS[c]!, x + 19 + dx, y + 11 + dy, 1, 1)
-      }))
+      SELLER.forEach((row, dy) => row.replace(/([^.])\1*/g, (run, c: string, dx: number) =>
+        (px(c === 't' ? color : SELLER_COLORS[c]!, x + 19 + dx, y + 11 + dy, run.length, 1), run)))
       GOODS.forEach((g, j) => px(g, x + [6, 11, 30, 35][j]!, y + 17, 3, 2))
     }
     px(INK, x + 2, y + 19, 42, 7) // counter
@@ -257,7 +256,9 @@ export function marketSvg(busy: readonly string[]): string {
   })
   return `<svg x="0" y="0" viewBox="0 0 ${MARKET_W} ${MARKET_H}" ` +
     `width="${MARKET_W * MARKET_SCALE}" height="${MARKET_H * MARKET_SCALE}" shape-rendering="crispEdges">` +
-    [...paths].map(([c, d]) => `<path fill="${c}" d="${d}"/>`).join('') +
+    // each rectangle moves from the corner of the last one, where its closed path ended
+    [...paths].map(([c, rs]) => `<path fill="${c}" d="${rs.map(([x, y, w, h], i) =>
+      `m${x! - (rs[i - 1]?.[0] ?? 0)} ${y! - (rs[i - 1]?.[1] ?? 0)}h${w}v${h}h${-w!}z`).join('')}"/>`).join('') +
     `<g font-family="monospace" font-size="5" font-weight="bold" text-anchor="middle" fill="${INK}">${labels}</g></svg>`
 }
 
