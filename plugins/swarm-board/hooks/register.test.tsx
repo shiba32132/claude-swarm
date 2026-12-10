@@ -1,7 +1,10 @@
-import { expect, test } from 'claude-code/testing'
+import type { ThemeMessageRule, ThemeSetArgs } from 'claude-code'
+import { expect, mock, test } from 'claude-code/testing'
 import expected from './__fixtures__/parity.expected.js'
 import parityLog from './__fixtures__/parity.jsonl.js'
-import { build } from './register'
+import { checkColors } from './make-colors.js'
+import { backdrop as backdropSvg, build, marketSvg } from './register'
+import { SCENE_MS } from './scene.js'
 
 const NOW = 1_800_000_000_000
 const LOG = [
@@ -266,19 +269,149 @@ test('the pane\'s Lead row shows the model of its own session', async ($, on) =>
   await ui.unmount()
 })
 
-const backdrop = (plugin: string, surface: 'desktop' | 'mobile' = 'desktop') => ({
+const backdrop = (scene: string, surface: 'terminal' | 'desktop' | 'mobile' = 'desktop') => ({
   plugin: 'swarm-board', component: 'Backdrop', requestId: 'backdrop', surface,
-  props: { scene: plugin, plugin, glass: false },
+  props: { scene, plugin: 'swarm-board', glass: false },
 }) as const
+const band = (surface: 'terminal' | 'desktop' | 'mobile', hasSurvey = false) => ({
+  plugin: 'swarm-board', component: 'AbovePrompt', surface,
+  props: { hasSurvey, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 80, scroll: { offset: 0, bodyRows: 10 }, view: {} },
+}) as const
+const SLOTS = ['Lead', 'Coder 1', 'Coder 2', 'Coder 3', 'Researcher', 'Reviewer 1', 'Reviewer 2', 'Tester', 'UX']
 
-// The agent market moved into cho-saigon (0.4.0), which reads the swarm log itself.
-test('the board leaves every backdrop alone, cho-saigon\'s included', async ($, on) => {
+test('the backdrop is one Svg: the market scene, with a stall per slot only when there is a swarm log', async ($, on) => {
   engine(on)
   await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
-  for (const plugin of ['cho-saigon', 'lagoon']) {
-    const ui = await $.ui.mount(backdrop(plugin))
+  for (const surface of ['desktop', 'mobile'] as const) {
+    const ui = await $.ui.mount(backdrop('cho-saigon', surface))
+    const svgs = await ui.findAll({ type: 'Svg' })
+    expect(svgs.length).toBe(1)
+    const source = String(svgs[0]?.props.source)
+    for (const name of SLOTS) expect(source).toContain(`>${name}</text>`)
+    expect(source.endsWith('</svg></svg>')).toBe(true)
+    expect(String(svgs[0]?.props.alt)).toContain('a stall for each of the swarm\'s agents')
+    expect(await ui.find({ type: 'Text', text: /engine/ })).toBeFalsy()
+    await ui.unmount()
+  }
+})
+
+// The engine's answers for a session, minus the clock (mock.clock answers it) and with no log when `log` is false.
+const quiet = (on: any, log: boolean) => {
+  on('command.register', () => ({ value: { command: 'swarm-board' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  on('env.get', (_: unknown, e: any) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
+  on('fs.stat', (_: unknown, e: any) => {
+    if (!log || e.path.endsWith('remote-events.jsonl')) throw new Error('ENOENT')
+    return { value: { size: LOG.length, mtimeMs: 1, kind: 'file', isLink: false } }
+  })
+  on('fs.read', () => ({ value: LOG }))
+}
+
+test('no swarm log: the scene alone, no market', async ($, on) => {
+  quiet(on, false)
+  on('clock.now', () => ({ value: NOW }))
+  on('clock.every', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(backdrop('cho-saigon'))
+  const svgs = await ui.findAll({ type: 'Svg' })
+  expect(svgs.length).toBe(1)
+  expect(String(svgs[0]?.props.source)).not.toContain('>Coder 1</text>')
+  await ui.unmount()
+})
+
+test('another theme\'s backdrop, and the terminal, are passed on', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  for (const [scene, surface] of [['lagoon', 'desktop'], ['cho-saigon', 'terminal']] as const) {
+    const ui = await $.ui.mount(backdrop(scene, surface))
     expect((await ui.find({ type: 'Text', text: /engine/ }))?.text).toBe('engine Backdrop')
     expect(await ui.find({ type: 'Svg' })).toBeFalsy()
+    await ui.unmount()
+  }
+})
+
+// desktop rewrites a still scene at up to about twice its length, and holds a heavy one still: keep it light
+test('the backdrop stays under 46,000 characters, every mode and every slot busy or idle', () => {
+  for (const shown of ['normal', 'out', 'back'] as const) {
+    for (const busy of [[], SLOTS, null]) expect(backdropSvg(shown, busy).source.length).toBeLessThan(46_000)
+  }
+})
+
+test('marketSvg(): a seller per idle slot, small and pure vector, drawn from the scene\'s own sprites', () => {
+  const all = marketSvg([])
+  const none = marketSvg(SLOTS)
+  expect(all.length).toBeLessThan(20_000)
+  expect(all.match(/href="#mi"/g)).toHaveLength(SLOTS.length) // a seller at every idle stall
+  expect(none.match(/href="#mb"/g)).toHaveLength(SLOTS.length) // goods under a cloth at every busy one
+  expect(none).not.toContain('href="#mi"')
+  for (const svg of [all, none]) {
+    // only links to the scene's own drawings
+    expect(svg.match(/href="[^"]*"/g)?.every(h => /^href="#\w+"$/.test(h))).toBe(true)
+    expect(/url\(|data:|<image|&#|<style|<\?|\\\\|xlink/.test(svg)).toBe(false)
+  }
+  // every drawing it uses is in every mode of the scene
+  for (const shown of ['normal', 'out', 'back'] as const) {
+    const scene = backdropSvg(shown, null).source
+    for (const [, id] of (all + none).matchAll(/href="#(\w+)"/g)) expect(scene).toContain(`id="${id}"`)
+  }
+})
+
+test('session.start sets the cho-saigon look: colors, the scene and the calico cat bubble', async ($, on) => {
+  const sets: ThemeSetArgs[] = []
+  quiet(on, true)
+  mock.clock(on)
+  on('theme.set', (_, e) => (sets.push(e), { value: { isDrawn: true, requestId: 'r' } }) as never)
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  const look = sets.at(-1)
+  expect(look?.backdrop).toEqual({ scene: 'cho-saigon', glass: { blur: 0, opacity: 0 } })
+  const rule = look?.style?.UserMessage as ThemeMessageRule
+  expect(rule.fill?.vector?.slice).toEqual([36, 44, 34, 30])
+  expect(rule.backgroundColor).toBe('bg-user-message')
+  expect(checkColors(look?.colors).filter(line => line.startsWith("Desktop won't paint"))).toEqual([])
+})
+
+// What the market shows, read off the scene's alt text.
+async function shown(ui: { findAll: (q: { type: string }) => Promise<{ props: Record<string, unknown> }[]> }) {
+  const alt = String((await ui.findAll({ type: 'Svg' }))[0]?.props.alt)
+  return alt.includes('steps aside') ? 'out' : alt.includes('walks back') ? 'back' : 'normal'
+}
+
+test('the shoo button clears the middle for 20 s, then the crowd comes back', async ($, on) => {
+  quiet(on, true)
+  const clock = mock.clock(on)
+  on('prompt.submit', (_, e) => ({ text: e.text }) as never)
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+
+  for (const surface of ['desktop', 'mobile'] as const) {
+    const ui = await $.ui.mount(band(surface))
+    const scene = await $.ui.mount(backdrop('cho-saigon', surface))
+    expect(await shown(scene)).toBe('normal')
+    // The running agents stay in the same band as the button.
+    expect((await ui.find({ type: 'Text', text: /Second slice/ }))?.text).toContain('● Coder 2 · Second slice')
+
+    await ui.press({ key: 'shoo' })
+    expect(await shown(scene)).toBe('out')
+    // Text in the meantime does not cut the 20 s short.
+    await clock.advance(5_000)
+    await $.prompt.submit({ text: 'hi' } as never)
+    await clock.advance(14_900)
+    expect(await shown(scene)).toBe('out')
+    await clock.advance(200)
+    expect(await shown(scene)).toBe('back')
+    await clock.advance(SCENE_MS + 300)
+    expect(await shown(scene)).toBe('normal')
+    await ui.unmount()
+    await scene.unmount()
+  }
+})
+
+test('no shoo button in the terminal or a survey', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  for (const [surface, survey] of [['terminal', false], ['desktop', true]] as const) {
+    const ui = await $.ui.mount(band(surface, survey))
+    expect(await ui.find({ key: 'shoo' })).toBeUndefined()
     await ui.unmount()
   }
 })

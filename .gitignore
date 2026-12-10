@@ -4,3 +4,4 @@ node_modules/
 .claude-plugin/types/
 plugins/*/.claude-plugin/types/
 .wrangler/
+plugins/swarm-board/tools/preview-*.svg

@@ -1,11 +1,11 @@
 {
   "extraKnownMarketplaces": {
-    "cho-saigon-local": {
-      "source": { "source": "github", "repo": "shiba32132/cho-saigon" }
+    "claude-swarm": {
+      "source": { "source": "github", "repo": "shiba32132/claude-swarm" }
     }
   },
   "enabledPlugins": {
-    "cho-saigon@cho-saigon-local": true
+    "swarm-board@claude-swarm": true
   },
   "hooks": {
     "SessionStart": [
@@ -13,7 +13,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ \"$CLAUDE_CODE_REMOTE\" = \"true\" ] || exit 0; claude plugin list 2>/dev/null | grep -q 'cho-saigon@cho-saigon-local' || { claude plugin marketplace add shiba32132/cho-saigon; claude plugin install cho-saigon@cho-saigon-local --scope user; } >/dev/null 2>&1; exit 0",
+            "command": "[ \"$CLAUDE_CODE_REMOTE\" = \"true\" ] || exit 0; claude plugin list 2>/dev/null | grep -q 'swarm-board@claude-swarm' || { claude plugin marketplace add shiba32132/claude-swarm; claude plugin install swarm-board@claude-swarm --scope user; } >/dev/null 2>&1; exit 0",
             "timeout": 120
           }
         ]
