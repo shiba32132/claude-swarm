@@ -175,6 +175,18 @@ if [ -f /tmp/claude-swarm/install.js ]; then SWARM_SKIP_PLUGIN=1 node /tmp/claud
 
 Container được dùng lại thì kéo bản mới (`git pull --ff-only`). Script không bao giờ làm hỏng phiên: nếu không tải được repo, phiên vẫn chạy, chỉ là không có swarm.
 
+Theme cho-saigon (nền chợ) ở mọi phiên cloud, có hay không gắn repo này: thêm vào cuối cùng Setup script đó
+
+```bash
+if command -v claude >/dev/null 2>&1; then
+  claude plugin marketplace add shiba32132/cho-saigon >/dev/null 2>&1 || true
+  claude plugin install cho-saigon@cho-saigon-local --scope user >/dev/null 2>&1 || true
+fi
+```
+
+Dự phòng: phiên cloud có gắn repo này còn được hook SessionStart trong `.claude/settings.json` cài theme nếu chưa có
+(chỉ chạy khi `CLAUDE_CODE_REMOTE=true`). Hook của repo không chạy ở phiên không gắn repo, nên Setup script mới là đường chính.
+
 ## Kiểm tra mạng công ty
 
 `node netcheck.js` (không cần admin, không cần cài gì) thử từng host swarm cần: DNS → TLS → mã HTTP, và ai cấp chứng chỉ
