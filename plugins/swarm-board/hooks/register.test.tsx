@@ -297,6 +297,14 @@ test('marketSvg(): a seller per idle slot, small and pure vector', async () => {
   expect(/href|url\(|data:|<image|&#|<style|<\?|\\\\/.test(all)).toBe(false)
 })
 
+test('the market also finds cho-saigon named with its marketplace', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(backdrop('cho-saigon@cho-saigon-local'))
+  expect(((await ui.find({ type: 'Svg' })) as any)?.props.alt).toContain('Agent market')
+  await ui.unmount()
+})
+
 test('the market leaves another plugin\'s backdrop alone', async ($, on) => {
   engine(on)
   await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
