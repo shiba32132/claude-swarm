@@ -377,41 +377,58 @@ async function shown(ui: { findAll: (q: { type: string }) => Promise<{ props: Re
   return alt.includes('steps aside') ? 'out' : alt.includes('walks back') ? 'back' : 'normal'
 }
 
-test('the shoo button clears the middle for 20 s, then the crowd comes back', async ($, on) => {
+const beside = (surface: 'terminal' | 'desktop') => ({
+  plugin: 'swarm-board', component: 'BesidePrompt', requestId: 'beside', surface,
+  props: { maxColumns: 20, floatRows: 10, floatColumns: 100, isWorking: false, view: {} },
+}) as const
+
+test('the round shoo icon in the bottom-left corner clears the middle for 20 s, then the crowd comes back', async ($, on) => {
   quiet(on, true)
   const clock = mock.clock(on)
   on('prompt.submit', (_, e) => ({ text: e.text }) as never)
   await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
 
-  for (const surface of ['desktop', 'mobile'] as const) {
-    const ui = await $.ui.mount(band(surface))
-    const scene = await $.ui.mount(backdrop('cho-saigon', surface))
-    expect(await shown(scene)).toBe('normal')
-    // The running agents stay in the same band as the button.
-    expect((await ui.find({ type: 'Text', text: /Second slice/ }))?.text).toContain('● Coder 2 · Second slice')
+  const ui = await $.ui.mount(beside('desktop'))
+  const scene = await $.ui.mount(backdrop('cho-saigon', 'desktop'))
+  expect(await shown(scene)).toBe('normal')
+  // One small icon floating from a cell that takes no room, out to the pane's left edge, at the bottom.
+  const boxes = (await ui.findAll({ type: 'Box' })).map(b => b.props)
+  const float = boxes.find(b => b.position === 'absolute')
+  expect(boxes.some(b => b.width === 0)).toBe(true)
+  expect(float).toMatchObject({ position: 'absolute', right: 96, bottom: 0 })
+  expect(await ui.findAll({ type: 'Client' })).toHaveLength(1)
+  expect(await ui.find({ type: 'Text', text: 'shoo' })).toBeUndefined()
 
-    await ui.press({ key: 'shoo' })
-    expect(await shown(scene)).toBe('out')
-    // Text in the meantime does not cut the 20 s short.
-    await clock.advance(5_000)
-    await $.prompt.submit({ text: 'hi' } as never)
-    await clock.advance(14_900)
-    expect(await shown(scene)).toBe('out')
-    await clock.advance(200)
-    expect(await shown(scene)).toBe('back')
-    await clock.advance(SCENE_MS + 300)
-    expect(await shown(scene)).toBe('normal')
-    await ui.unmount()
-    await scene.unmount()
-  }
+  // A hover or a right click does nothing; a left click shoos.
+  await ui.pointer({ type: 'move', x: 1, y: 1 })
+  await ui.pointer({ type: 'up', x: 1, y: 1, button: 'right' })
+  expect(await shown(scene)).toBe('normal')
+  await ui.pointer({ type: 'down', x: 1, y: 1, button: 'left' })
+  await ui.pointer({ type: 'up', x: 1, y: 1, button: 'left' })
+  expect(await shown(scene)).toBe('out')
+  // Text in the meantime does not cut the 20 s short.
+  await clock.advance(5_000)
+  await $.prompt.submit({ text: 'hi' } as never)
+  await clock.advance(14_900)
+  expect(await shown(scene)).toBe('out')
+  await clock.advance(200)
+  expect(await shown(scene)).toBe('back')
+  await clock.advance(SCENE_MS + 300)
+  expect(await shown(scene)).toBe('normal')
+  await ui.unmount()
+  await scene.unmount()
 })
 
-test('no shoo button in the terminal or a survey', async ($, on) => {
-  engine(on)
+test('no shoo in the terminal or the band; the band stays away with no agents running', async ($, on) => {
+  engine(on, '')
   await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
-  for (const [surface, survey] of [['terminal', false], ['desktop', true]] as const) {
+  const cell = await $.ui.mount(beside('terminal'))
+  expect(await cell.findAll({ type: 'Client' })).toHaveLength(0)
+  await cell.unmount()
+  for (const [surface, survey] of [['terminal', false], ['desktop', false], ['mobile', false], ['desktop', true]] as const) {
     const ui = await $.ui.mount(band(surface, survey))
     expect(await ui.find({ key: 'shoo' })).toBeUndefined()
+    expect((await ui.find({ type: 'Text', text: /engine/ }))?.text).toBe('engine AbovePrompt')
     await ui.unmount()
   }
 })
