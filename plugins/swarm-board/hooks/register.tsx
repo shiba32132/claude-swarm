@@ -476,7 +476,7 @@ export const register: Register = on => {
     const busy = await read($, market)
     const theme = `market: ${busy ? `${busy.length} busy` : 'no swarm log'}; backdrop: ${backdropSeen || 'never drawn here'}; ` +
       `message styles: ${styles}`
-    return { text: r.isPlaced ? `Swarm pane opened (0.2.2). ${theme}` : `Swarm pane not placed (0.2.2): ${r.reason}. ${theme}` }
+    return { text: r.isPlaced ? `Swarm pane opened (0.2.3). ${theme}` : `Swarm pane not placed (0.2.3): ${r.reason}. ${theme}` }
   })
 
   on('ui.render', { component: 'Pane' }, async ($, e) => {
