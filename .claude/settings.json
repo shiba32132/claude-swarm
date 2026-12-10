@@ -1,0 +1,10 @@
+{
+  "extraKnownMarketplaces": {
+    "cho-saigon-local": {
+      "source": { "source": "github", "repo": "shiba32132/cho-saigon" }
+    }
+  },
+  "enabledPlugins": {
+    "cho-saigon@cho-saigon-local": true
+  }
+}
