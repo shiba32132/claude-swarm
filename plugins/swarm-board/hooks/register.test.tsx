@@ -450,3 +450,106 @@ test('no shoo in the terminal or the band; the band stays away with no agents ru
     await ui.unmount()
   }
 })
+
+// Counts the theme calls, so a test can tell a set from a clear.
+const themeCalls = (on: any) => {
+  const calls: string[] = []
+  on('theme.set', (_: unknown, e: ThemeSetArgs) => (calls.push(`set ${e.backdrop && 'scene' in e.backdrop ? e.backdrop.scene : ''}`), { value: { isDrawn: true, requestId: 'r' } }))
+  on('theme.clear', () => (calls.push('clear'), { value: { isDrawn: false, reason: 'cleared' } }))
+  return calls
+}
+const run = async ($: any, args: string) => String((await $.command.run({ command: 'swarm-board', args } as never)).text)
+
+test('a new session starts on cho-saigon; /swarm-board theme lists the themes and the current one', async ($, on) => {
+  quiet(on, true)
+  mock.clock(on)
+  const calls = themeCalls(on)
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  expect(calls).toEqual(['set cho-saigon'])
+  const text = await run($, 'theme')
+  expect(text).toContain('cho-saigon (Chợ Sài Gòn) ← current')
+  expect(text).toContain('none (Không theme)')
+  expect(text).not.toContain('none (Không theme) ←')
+})
+
+test('/swarm-board theme <id> switches both ways (any case, saigon for short); an unknown id lists the ids', async ($, on) => {
+  quiet(on, true)
+  mock.clock(on)
+  const calls = themeCalls(on)
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  expect(await run($, 'theme NONE')).toMatch(/^Theme: none/)
+  expect(calls.at(-1)).toBe('clear')
+  expect(await run($, 'theme')).toContain('none (Không theme) ← current')
+  expect(await run($, 'Theme Saigon')).toMatch(/^Theme: cho-saigon/)
+  expect(calls.at(-1)).toBe('set cho-saigon')
+  const before = calls.length
+  const text = await run($, 'theme lagoon')
+  expect(text).toBe('Unknown theme "lagoon". Themes: cho-saigon, none.')
+  expect(calls.length).toBe(before)
+  expect(await run($, 'theme')).toContain('cho-saigon (Chợ Sài Gòn) ← current')
+})
+
+test('theme none: no market drawn, no shoo icon (the ▾ stays), and shoo has nothing to clear', async ($, on) => {
+  quiet(on, true)
+  mock.clock(on)
+  themeCalls(on)
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  await run($, 'theme none')
+  const scene = await $.ui.mount(backdrop('cho-saigon', 'desktop'))
+  expect(await scene.find({ type: 'Svg' })).toBeFalsy()
+  await scene.unmount()
+
+  const ui = await $.ui.mount(beside('desktop'))
+  expect((await ui.find({ type: 'Client' }))?.props.props).toMatchObject({ theme: 'none' })
+  expect(await ui.find({ type: 'Text', text: '↔', in: 'shoo' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: '▾', in: 'shoo' })).toBeTruthy()
+  expect(await run($, 'shoo')).toMatch(/no market to clear/)
+  // A click where the icon stood does nothing.
+  await ui.pointer({ type: 'up', x: 1, y: 2, button: 'left' })
+  expect(await run($, 'theme')).toContain('none (Không theme) ← current')
+  await ui.unmount()
+})
+
+test('the ▾ picker above the shoo icon opens the list; a pick switches the theme and comes back as the picker\'s props', async ($, on) => {
+  quiet(on, true)
+  mock.clock(on)
+  const calls = themeCalls(on)
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(beside('desktop'))
+  expect((await ui.find({ type: 'Client' }))?.props.props).toMatchObject({ theme: 'cho-saigon' })
+  expect(await ui.find({ type: 'Text', text: '↔', in: 'shoo' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /Không theme/, in: 'shoo' })).toBeUndefined()
+
+  // Row 0 is the ▾ (the icon below it); open, the list takes rows 0-1 and the ▾ row 2.
+  await ui.pointer({ type: 'up', x: 1, y: 0, button: 'left' })
+  expect((await ui.find({ type: 'Text', text: /Chợ Sài Gòn/, in: 'shoo' }))?.text).toBe('● Chợ Sài Gòn')
+  expect((await ui.find({ type: 'Text', text: /Không theme/, in: 'shoo' }))?.text).toBe('○ Không theme')
+  await ui.pointer({ type: 'up', x: 1, y: 1, button: 'left' })
+  expect(calls.at(-1)).toBe('clear')
+  expect(await run($, 'theme')).toContain('none (Không theme) ← current')
+  expect((await ui.find({ type: 'Client' }))?.props.props).toMatchObject({ theme: 'none' })
+  expect(await ui.find({ type: 'Text', text: /Không theme/, in: 'shoo' })).toBeUndefined() // closed after the pick
+  expect(await ui.find({ type: 'Text', text: '↔', in: 'shoo' })).toBeUndefined()
+
+  // And back.
+  await ui.pointer({ type: 'up', x: 1, y: 0, button: 'left' })
+  await ui.pointer({ type: 'up', x: 1, y: 0, button: 'left' })
+  expect(calls.at(-1)).toBe('set cho-saigon')
+  expect(await ui.find({ type: 'Text', text: '↔', in: 'shoo' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('a reload on theme none clears nothing and sets nothing; on cho-saigon it wears the look again', async ($, on) => {
+  quiet(on, true)
+  mock.clock(on)
+  const calls = themeCalls(on)
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  await run($, 'theme none')
+  const before = calls.length
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  expect(calls.length).toBe(before)
+  expect(await run($, 'theme')).toContain('none (Không theme) ← current')
+  await run($, 'theme cho-saigon')
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  expect(calls.slice(before)).toEqual(['set cho-saigon', 'set cho-saigon'])
+})

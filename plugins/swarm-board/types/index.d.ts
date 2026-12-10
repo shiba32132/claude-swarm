@@ -18,6 +18,8 @@ export type View = { tab: 'agents' | 'tasks'; filter: string; page: number; open
 declare module 'claude-code' {
   interface PluginState {
     // market: the busy slots for the agent market on the backdrop; null with no swarm log
-    'swarm-board': { snapshot: Shaped<Snapshot>; view: Shaped<View>; market: Shaped<string[] | null>; mode: Shaped<MarketMode> }
+    'swarm-board': { snapshot: Shaped<Snapshot>; view: Shaped<View>; market: Shaped<string[] | null>; mode: Shaped<MarketMode>
+      // theme: this session's theme, an id from register.tsx's THEMES; every session starts on cho-saigon
+      theme: Shaped<string> }
   }
 }

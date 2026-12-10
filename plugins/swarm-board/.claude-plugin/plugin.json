@@ -1,6 +1,6 @@
 {
   "name": "swarm-board",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "Pane beside the chat: swarm agent status and task history (Lead, Coders, Researcher, Reviewers, Tester, UX)",
   "types": "./types/index.d.ts",
   "license": "MIT",
