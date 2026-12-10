@@ -256,9 +256,16 @@ export function marketSvg(busy: readonly string[]): string {
   })
   return `<svg x="0" y="0" viewBox="0 0 ${MARKET_W} ${MARKET_H}" ` +
     `width="${MARKET_W * MARKET_SCALE}" height="${MARKET_H * MARKET_SCALE}" shape-rendering="crispEdges">` +
-    // each rectangle moves from the corner of the last one, where its closed path ended
-    [...paths].map(([c, rs]) => `<path fill="${c}" d="${rs.map(([x, y, w, h], i) =>
-      `m${x! - (rs[i - 1]?.[0] ?? 0)} ${y! - (rs[i - 1]?.[1] ?? 0)}h${w}v${h}h${-w!}z`).join('')}"/>`).join('') +
+    [...paths].map(([c, rs]) => {
+      // a rectangle one unit high is a stroked line through its middle, the rest are filled; each moves
+      // from where the last one ended (a filled one's corner, a line's far end)
+      let fill = '', line = '', f = [0, 0], l = [0, 0]
+      for (const [x, y, w, h] of rs as [number, number, number, number][]) {
+        if (h === 1) { line += `m${x - l[0]} ${y - l[1]}h${w}`; l = [x + w, y] }
+        else { fill += `m${x - f[0]} ${y - f[1]}h${w}v${h}h${-w}z`; f = [x, y] }
+      }
+      return (fill ? `<path fill="${c}" d="${fill}"/>` : '') + (line ? `<path stroke="${c}" d="${line.replace(/^m(-?\d+) (-?\d+)/, (_, a, b) => `M${a} ${+b + 0.5}`)}"/>` : '')
+    }).join('') +
     `<g font-family="monospace" font-size="5" font-weight="bold" text-anchor="middle" fill="${INK}">${labels}</g></svg>`
 }
 
