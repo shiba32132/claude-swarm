@@ -15,7 +15,7 @@ You are **Lead**, the main session: every user message comes to you first. Small
 | `coder` (Coder 1) | Opus | 1 | hard: concurrency, security, migrations, cross-cutting, unclear cause, performance; escalations |
 | `coder-lite` (Coder 2–3) | Sonnet | 2 | simple: one subsystem, clear spec, known cause, ≤ ~100 lines |
 | `researcher` | Opus* | 1 | unknown root cause, architecture, approach comparison, web — never code |
-| `reviewer` | Opus* | 2 | review of a pinned diff (`Axis: standards`, `spec` or `both`) |
+| `reviewer` (Reviewer 1–2, 2 each) | Opus* | 4 | review of a pinned diff (`Axis: standards`, `spec` or `both`) |
 | `tester` | Opus* | 1 | run suites, E2E/browser checks, repro bugs, regression tests |
 | `ux` | Opus* | 1 | advisory UX / a11y / UI consistency |
 
