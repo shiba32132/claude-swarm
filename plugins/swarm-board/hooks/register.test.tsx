@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import expected from './__fixtures__/parity.expected.js'
 import parityLog from './__fixtures__/parity.jsonl.js'
-import { build, marketSvg } from './register'
+import { build } from './register'
 
 const NOW = 1_800_000_000_000
 const LOG = [
@@ -271,64 +271,14 @@ const backdrop = (plugin: string, surface: 'desktop' | 'mobile' = 'desktop') => 
   props: { scene: plugin, plugin, glass: false },
 }) as const
 
-test('the agent market sits in the corner of the cho-saigon backdrop: busy stalls stand empty', async ($, on) => {
+// The agent market moved into cho-saigon (0.4.0), which reads the swarm log itself.
+test('the board leaves every backdrop alone, cho-saigon\'s included', async ($, on) => {
   engine(on)
   await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
-
-  for (const surface of ['desktop', 'mobile'] as const) {
-    const ui = await $.ui.mount(backdrop('cho-saigon', surface))
-    // The scene beneath stays, the corner is drawn over it.
+  for (const plugin of ['cho-saigon', 'lagoon']) {
+    const ui = await $.ui.mount(backdrop(plugin))
     expect((await ui.find({ type: 'Text', text: /engine/ }))?.text).toBe('engine Backdrop')
-    const svg = (await ui.find({ type: 'Svg' })) as any
-    expect(svg.props.alt).toContain('away working: Lead, Coder 2, Coder 3')
-    for (const name of ['Lead', 'Coder 1', 'Coder 2', 'Coder 3', 'Researcher', 'Reviewer 1', 'Reviewer 2', 'Tester', 'UX']) {
-      expect(svg.props.source).toContain(`>${name}</text>`)
-    }
+    expect(await ui.find({ type: 'Svg' })).toBeFalsy()
     await ui.unmount()
   }
-})
-
-test('marketSvg(): a seller per idle slot, small and pure vector', async () => {
-  const all = marketSvg([])
-  const none = marketSvg(['Lead', 'Coder 1', 'Coder 2', 'Coder 3', 'Researcher', 'Reviewer 1', 'Reviewer 2', 'Tester', 'UX'])
-  expect(all.length).toBeLessThan(20_000)
-  expect(all).toContain('#ead48e') // the sellers' hats
-  expect(none).not.toContain('#ead48e')
-  expect(/href|url\(|data:|<image|&#|<style|<\?|\\\\/.test(all)).toBe(false)
-})
-
-test('the market also finds cho-saigon named with its marketplace', async ($, on) => {
-  engine(on)
-  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
-  const ui = await $.ui.mount(backdrop('cho-saigon@cho-saigon-local'))
-  expect(((await ui.find({ type: 'Svg' })) as any)?.props.alt).toContain('Agent market')
-  await ui.unmount()
-})
-
-test('the market leaves another plugin\'s backdrop alone', async ($, on) => {
-  engine(on)
-  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
-  const ui = await $.ui.mount(backdrop('lagoon'))
-  expect((await ui.find({ type: 'Text', text: /engine/ }))?.text).toBe('engine Backdrop')
-  expect(await ui.find({ type: 'Svg' })).toBeFalsy()
-  await ui.unmount()
-})
-
-test('the market draws nothing on the cho-saigon backdrop when there is no swarm log', async ($, on) => {
-  on('command.register', () => ({ value: { command: 'swarm-board' } }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('clock.now', () => ({ value: NOW }))
-  on('clock.every', () => ({ value: undefined }))
-  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
-  on('fs.stat', () => { throw new Error('ENOENT') })
-  on('ui.render', ($, e) => {
-    const { Text } = $.ui.resolve(e)
-    return <Text>engine {e.component}</Text>
-  })
-  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
-  const ui = await $.ui.mount(backdrop('cho-saigon'))
-  expect((await ui.find({ type: 'Text', text: /engine/ }))?.text).toBe('engine Backdrop')
-  expect(await ui.find({ type: 'Svg' })).toBeFalsy()
-  await ui.unmount()
 })

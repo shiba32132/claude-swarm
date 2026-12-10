@@ -13,11 +13,6 @@ Agents tab, as a `◌ Waiting for a <Type>` line in the band above the prompt, a
 `◌ Queued · waiting for a <Type>` on the Agent tool row. Once a slot frees up the task runs as usual and its
 detail view notes how long it waited; a task that gives up waiting is marked `FAILED`.
 
-With the [cho-saigon](https://github.com/shiba32132/cho-saigon) theme on the desktop or mobile app, the board also
-draws an **agent market** in the top-left corner of the backdrop: one stall per slot, labelled with its name. A
-busy agent's stall stands empty with its goods under a cloth; an idle agent's seller is back behind the counter.
-With no swarm log, or another theme's backdrop, nothing extra is drawn. cho-saigon draws its scene without
-passing it on, so the market only shows when swarm-board's hook runs above it; the order of two plugins of the
-same tier is not documented. If the corner does not appear, list `swarm-board` under `prependPlugins` in
-`~/.claude/settings.json`, which puts it in the outer `prepend` tier (personal plans only; a Team or Enterprise
-plan, or a hosted session, sets that list aside).
+The **agent market** on the [cho-saigon](https://github.com/shiba32132/cho-saigon) backdrop (one stall per slot in the
+top-left corner) is drawn by cho-saigon 0.4.0+ itself, from the same `~/.claude/swarm/events.jsonl`; swarm-board no
+longer hooks the backdrop.
