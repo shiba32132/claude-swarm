@@ -4,7 +4,7 @@
 //  - Lead as the default agent of the main session (auto-routing)
 //  - activity hook -> ~/.claude/swarm/events.jsonl
 //  - "swarm-board" pane beside the chat (Agents / Tasks), plus a web dashboard on localhost:7777
-//  - self-update: each session start pulls this checkout at most every 6 h and re-runs this installer (SWARM_AUTO_UPDATE=0: off)
+//  - self-update: each session start pulls this checkout at most every 15 min and re-runs this installer (SWARM_AUTO_UPDATE=0: off)
 //
 //   node install.js                     user level (~/.claude): every project
 //   node install.js --project <repo>    one repo (<repo>/.claude); the log and the pane stay user level

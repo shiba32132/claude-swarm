@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Self-update, started detached by hook.js on SessionStart. At most once per 6 h: `git pull --ff-only` the
+// Self-update, started detached by hook.js on SessionStart. At most once per 15 min: `git pull --ff-only` the
 // checkout install.js was run from (swarm/source.json) and, if HEAD moved, re-run install.js with the same flags.
 // One log line per attempt in swarm/update.log. Never prompts, never fails: errors are logged, exit 0.
 // Off with SWARM_AUTO_UPDATE=0. Takes effect in sessions started after the update.
@@ -13,7 +13,7 @@ const SOURCE = path.join(HOME, 'source.json');
 const STAMP = path.join(HOME, 'update.stamp');
 const LOCK = path.join(HOME, 'update.lock');
 const LOG = path.join(HOME, 'update.log');
-const EVERY_MS = 6 * 3600e3;
+const EVERY_MS = 15 * 60e3;
 const STALE_LOCK_MS = 10 * 60e3;
 
 const age = (p) => { try { return Date.now() - fs.statSync(p).mtimeMs; } catch { return Infinity; } };
@@ -63,7 +63,7 @@ function main() {
   }
   try {
     if (age(STAMP) < EVERY_MS) return; // someone finished while we took the lock
-    fs.writeFileSync(STAMP, ''); // stamp failures too: retry in 6 h, not every session
+    fs.writeFileSync(STAMP, ''); // stamp failures too: retry in 15 min, not every session
     log(update(src));
   } catch (e) {
     log(`error: ${e.message}`);

@@ -1,5 +1,5 @@
 'use strict';
-// Self-update: install.js records its checkout, update.js pulls it at most every 6 h and re-runs install.js,
+// Self-update: install.js records its checkout, update.js pulls it at most every 15 min and re-runs install.js,
 // hook.js SessionStart starts it in the background without delay or output.
 const test = require('node:test');
 const assert = require('node:assert');
@@ -67,7 +67,7 @@ test('install.js records its checkout and flags (not for --project)', () => {
   assert.ok(!fs.existsSync(path.join(home, '.claude', 'swarm', 'source.json')));
 });
 
-test('update: pulls and re-runs install when origin moved; a second run within 6 h does nothing', () => {
+test('update: pulls and re-runs install when origin moved; a second run within 15 min does nothing', () => {
   const m = machine();
   const v1 = m.head();
   m.push();
@@ -79,7 +79,7 @@ test('update: pulls and re-runs install when origin moved; a second run within 6
   assert.match(m.log(), /updated .* install\.js exit 0/);
   assert.ok(!fs.existsSync(path.join(m.swarm, 'update.lock')), 'lock released');
 
-  // within 6 h: nothing, even with a newer origin
+  // within 15 min: nothing, even with a newer origin
   fs.rmSync(path.join(m.home, '.claude', 'agents', 'zz-new.md'));
   const lines = m.log();
   m.update();
