@@ -12,6 +12,8 @@
 //   node install.js --no-board          don't install the hook, pane and dashboard
 //   node install.js --no-lead-reminder  don't remind every session (incl. resumed old ones) that it is Lead
 //   node install.js --no-read-guard     don't install the hook that denies whole-file Reads of big files
+//   node install.js --queue-url <url> [--queue-token <t>]   share one queue with every machine (queue-server/);
+//                                       saved to ~/.claude/swarm/remote.json (mode 0600), kept by later runs
 //   SWARM_SKIP_PLUGIN=1 node install.js don't call `claude plugin ...` (dry runs, CI)
 'use strict';
 const fs = require('fs');
@@ -21,11 +23,15 @@ const { spawnSync } = require('child_process');
 
 const die = (msg) => { console.error(msg); process.exit(1); };
 const SRC = __dirname;
-let DEFAULT_LEAD = true, BOARD = true, REMINDER = true, READ_GUARD = true, ROOT = '';
+let DEFAULT_LEAD = true, BOARD = true, REMINDER = true, READ_GUARD = true, ROOT = '', QUEUE_URL = '', QUEUE_TOKEN = '';
 const argv = process.argv.slice(2);
+const flags = []; // what the self-update re-runs with: never the queue token (remote.json keeps the queue)
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
-  if (a === '--project') { ROOT = argv[++i]; if (!ROOT) die('--project: project path required'); }
+  if (a === '--queue-url') { QUEUE_URL = argv[++i]; if (!/^https?:\/\/[^/\s]+/.test(QUEUE_URL || '')) die('--queue-url: an http(s) URL is required'); continue; }
+  if (a === '--queue-token') { QUEUE_TOKEN = argv[++i]; if (!QUEUE_TOKEN) die('--queue-token: token required'); continue; }
+  flags.push(a);
+  if (a === '--project') { ROOT = argv[++i]; if (!ROOT) die('--project: project path required'); flags.push(ROOT); }
   else if (a === '--no-default-lead') DEFAULT_LEAD = false;
   else if (a === '--no-board') BOARD = false;
   else if (a === '--no-lead-reminder') REMINDER = false;
@@ -133,14 +139,28 @@ try {
 if (!ROOT) {
   const env = process.env.SWARM_SKIP_PLUGIN === undefined ? {} : { SWARM_SKIP_PLUGIN: process.env.SWARM_SKIP_PLUGIN };
   fs.mkdirSync(SWARM, { recursive: true });
-  fs.writeFileSync(path.join(SWARM, 'source.json'), JSON.stringify({ dir: SRC, flags: argv, env }, null, 2) + '\n');
+  fs.writeFileSync(path.join(SWARM, 'source.json'), JSON.stringify({ dir: SRC, flags, env }, null, 2) + '\n');
+}
+
+// 6) Shared queue (dashboard/lib.js remoteConfig): url + token, readable by this user only where the OS supports it.
+if (QUEUE_URL || QUEUE_TOKEN) {
+  const file = path.join(SWARM, 'remote.json');
+  let cfg = {};
+  try { cfg = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { /* new */ }
+  if (QUEUE_URL) cfg.url = QUEUE_URL.replace(/\/+$/, '');
+  if (QUEUE_TOKEN) cfg.token = QUEUE_TOKEN;
+  if (!cfg.url) die('--queue-token needs --queue-url (no queue configured yet)');
+  fs.mkdirSync(SWARM, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
+  try { fs.chmodSync(file, 0o600); } catch { /* Windows: ACLs of the user profile apply */ }
+  console.log(`Shared queue: ${cfg.url}${cfg.token ? ' (token saved)' : ' (no token: e.g. a proxy adds it)'} -> ${file}`);
 }
 
 console.log(`Installed agents -> ${path.join(DEST, 'agents')}, skills -> ${path.join(DEST, 'skills')}, conventions -> ${MD}`);
 if (DEFAULT_LEAD) console.log(`Lead is the default agent, model opus (${settingsPath})`);
 if (REMINDER) console.log(`Lead reminder: full on a session's first prompt, a one-line nudge after (${settingsPath}; SWARM_LEAD_REMINDER=0 to mute)`);
 
-// 6) Pane plugin via the claude CLI (optional; failures are warnings)
+// 7) Pane plugin via the claude CLI (optional; failures are warnings)
 const onPath = (cmd) => {
   const exts = process.platform === 'win32' ? (process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';') : [''];
   return (process.env.PATH || '').split(path.delimiter).filter(Boolean)

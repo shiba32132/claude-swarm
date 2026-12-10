@@ -1,0 +1,17 @@
+# Shared swarm queue: one Worker + one SQLite-backed Durable Object. Deploy steps: README.md, "Hàng đợi chung".
+name = "swarm-queue"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[[durable_objects.bindings]]
+name = "SWARM_QUEUE"
+class_name = "SwarmQueue"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SwarmQueue"]
+
+# Secret (never in this file): npx wrangler secret put SWARM_QUEUE_TOKEN
+# Optional: how long a running agent of another machine holds its slot without news (ms, default 2 h).
+# [vars]
+# SWARM_REMOTE_STALE_MS = "7200000"

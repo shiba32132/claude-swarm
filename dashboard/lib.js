@@ -3,6 +3,11 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const http = require('http');
+const https = require('https');
+const tls = require('tls');
+const crypto = require('crypto');
+const core = require('./queue-core');
 
 const HOME = process.env.SWARM_HOME || path.join(os.homedir(), '.claude', 'swarm');
 const EVENTS = path.join(HOME, 'events.jsonl');
@@ -30,12 +35,17 @@ function readJson(file, fallback) {
 const roster = () => readJson(path.join(HOME, 'roster.json'), DEFAULT_ROSTER);
 const pricing = () => ({ ...DEFAULT_PRICING, ...readJson(path.join(HOME, 'pricing.json'), {}) });
 
-function append(ev) {
+// Events appended by this process, for the shared queue (hook.js sends them to the server). `mirror` false:
+// local only (the server already wrote its own copy, or it is about the connection itself).
+const outbox = [];
+function append(ev, mirror = true) {
+  const e = { ts: Date.now(), ...ev };
   fs.mkdirSync(HOME, { recursive: true });
-  fs.appendFileSync(EVENTS, JSON.stringify({ ts: Date.now(), ...ev }) + '\n');
+  fs.appendFileSync(EVENTS, JSON.stringify(e) + '\n');
+  if (mirror) outbox.push(e);
 }
 
-const baseType = (t) => String(t || '').split(':').pop();
+const { baseType, STALE_MS, RESERVE_MS, takeDispatch } = core;
 
 // Read the event log, or only its newest `maxBytes` (starting at the first full line) when given.
 function readEvents(maxBytes = Infinity) {
@@ -103,10 +113,7 @@ function workerStatus(last) {
   return 'completed';
 }
 
-const STALE_MS = 6 * 3600e3; // a task still "running" after 6h without its stop event is shown as lost
-
-// ---- Queue: per-role capacity across every session on the machine ----
-const RESERVE_MS = 60e3; // a granted dispatch holds a slot this long while waiting for its agent_start
+// ---- Queue: per-role capacity across every session on the machine (logic in queue-core.js) ----
 const QUEUE_TAIL_BYTES = 4 * 1024 * 1024; // the hook only reads this much of the log (under the lock)
 // Seconds a call may wait, capped below the PreToolUse hook timeout (1900s).
 const maxWaitMs = () => {
@@ -115,10 +122,7 @@ const maxWaitMs = () => {
 };
 
 // Total capacity of a role (sum over its slots), or 0 if the type is not in the roster (never queued).
-function capacityOf(type, R = roster()) {
-  const r = R.find((x) => x.type === baseType(type));
-  return r ? r.slots.length * (r.capacity || 1) : 0;
-}
+const capacityOf = (type, R = roster()) => core.capacityOf(type, R);
 
 function pidAlive(pid) {
   if (!pid) return true; // unknown: assume alive
@@ -126,56 +130,88 @@ function pidAlive(pid) {
 }
 const memoAlive = () => { const m = new Map(); return (pid) => { if (!m.has(pid)) m.set(pid, pidAlive(pid)); return m.get(pid); }; };
 
-// Per sid: ts of its last session_end, and of its last lead_start/lead_stop. A sid can come back after
-// session_end (`claude --resume` keeps the id), so only entities created before that end are ended.
-function sidMarks(events) {
-  const lastEnd = new Map(), lastLead = new Map();
-  for (const e of events) {
-    if (e.ev === 'session_end') lastEnd.set(e.sid, Math.max(lastEnd.get(e.sid) || 0, e.ts));
-    else if (e.ev === 'lead_start' || e.ev === 'lead_stop') lastLead.set(e.sid, Math.max(lastLead.get(e.sid) || 0, e.ts));
-  }
-  return { lastEnd, lastLead };
-}
-
-// Pair an agent_start with its dispatch (FIFO per sid|type). Dispatches the user denied never get an
-// agent_start; skip such heads (older than RESERVE_MS) when a newer dispatch is waiting behind them.
-function takeDispatch(q, ts) {
-  if (!q) return undefined;
-  while (q.length > 1 && ts - q[0].ts > RESERVE_MS) q.shift();
-  return q.shift();
-}
-
 // Busy count and still-waiting queue entries for one role, from the event log.
 function queueState(type, events = readEvents(QUEUE_TAIL_BYTES), now = Date.now()) {
-  type = baseType(type);
-  const { lastEnd, lastLead } = sidMarks(events);
-  const alive = memoAlive();
-  // gone: its session ended after it was created, or its Claude Code process (cpid) died
-  const gone = (e) => e.ts < (lastEnd.get(e.sid) || 0) || !alive(e.cpid);
-  const seenQueued = new Set();
-  const running = new Map(); // aid -> agent_start
-  const pending = new Map(); // sid -> [dispatch]
-  const settled = new Set(); // tuids that got a dispatch or queue_timeout
-  const queued = [];
-  for (const e of events) {
-    if ((e.ev === 'dispatch' || e.ev === 'queue_timeout') && e.tuid) settled.add(e.tuid);
-    if (e.type !== type) continue;
-    if (e.ev === 'dispatch') {
-      if (!pending.has(e.sid)) pending.set(e.sid, []);
-      pending.get(e.sid).push(e);
-    } else if (e.ev === 'agent_start') {
-      takeDispatch(pending.get(e.sid), e.ts);
-      running.set(e.aid, e);
-    } else if (e.ev === 'agent_stop') running.delete(e.aid);
-    else if (e.ev === 'queued' && e.tuid && !seenQueued.has(e.tuid)) { seenQueued.add(e.tuid); queued.push(e); }
-  }
-  let busy = 0;
-  for (const e of running.values()) if (!gone(e) && now - e.ts < STALE_MS) busy++;
-  for (const list of pending.values()) busy += list.filter((d) => !gone(d) && now - d.ts < RESERVE_MS).length;
-  // a later lead_start/lead_stop from the same sid means its blocked call was cancelled (Esc)
-  const waiting = queued.filter((q) => !settled.has(q.tuid) && !gone(q) && q.ts >= (lastLead.get(q.sid) || 0)
-    && now - q.ts < maxWaitMs() && alive(q.pid));
-  return { type, busy, cap: capacityOf(type), waiting };
+  return core.queueState(type, events, now, { cap: capacityOf(type), alive: memoAlive(), maxWaitMs: maxWaitMs() });
+}
+
+// ---- Shared queue (queue-server/): remote.json {url, token} or env SWARM_QUEUE_URL / SWARM_QUEUE_TOKEN ----
+// null when not configured. In cloud sessions the agent proxy injects the token, so it may be empty.
+function remoteConfig() {
+  const f = readJson(path.join(HOME, 'remote.json'), {}) || {};
+  const url = process.env.SWARM_QUEUE_URL || f.url;
+  if (!url || typeof url !== 'string') return null;
+  return { url: url.replace(/\/+$/, ''), token: process.env.SWARM_QUEUE_TOKEN || f.token || '' };
+}
+
+// Stable id of this machine (or cloud container): its pids only mean something there.
+function hostId() {
+  const f = path.join(HOME, 'host-id');
+  const read = () => { try { return fs.readFileSync(f, 'utf8').trim(); } catch { return ''; } };
+  let id = read();
+  if (id) return id;
+  id = `${os.hostname()}-${crypto.randomBytes(4).toString('hex')}`;
+  try { fs.mkdirSync(HOME, { recursive: true }); fs.writeFileSync(f, id, { flag: 'wx' }); } catch { return read() || id; } // lost a race: use the winner's
+  return id;
+}
+
+// The proxy for an https URL (HTTPS_PROXY, minus NO_PROXY), or null. Node's fetch ignores these variables,
+// and cloud sessions can only reach the internet through that proxy.
+function proxyFor(host) {
+  const proxy = process.env.HTTPS_PROXY || process.env.https_proxy;
+  if (!proxy) return null;
+  const skip = (process.env.NO_PROXY || process.env.no_proxy || '').split(',').map((s) => s.trim().replace(/^\*/, '')).filter(Boolean);
+  return skip.some((s) => s === '*' || host === s || (s.startsWith('.') && host.endsWith(s))) ? null : proxy;
+}
+
+// JSON request to the shared queue: resolves the parsed reply of a 200, rejects on anything else or after
+// timeoutMs (SWARM_REMOTE_TIMEOUT_MS, default 2000). Error messages never contain the token.
+function remoteRequest(cfg, method, p, body, timeoutMs = Number(process.env.SWARM_REMOTE_TIMEOUT_MS) || 2000) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(cfg.url + p);
+    const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
+    const headers = { host: u.host, accept: 'application/json' };
+    if (data) Object.assign(headers, { 'content-type': 'application/json', 'content-length': data.length });
+    if (cfg.token) headers.authorization = `Bearer ${cfg.token}`;
+    const reqs = [];
+    let done = false;
+    const finish = (err, val) => {
+      if (done) return;
+      done = true; clearTimeout(timer);
+      for (const r of reqs) r.destroy();
+      if (err) reject(err); else resolve(val);
+    };
+    const timer = setTimeout(() => finish(new Error(`no reply within ${timeoutMs} ms`)), timeoutMs);
+    const send = (createConnection) => {
+      const opts = { method, hostname: u.hostname, port: u.port || (u.protocol === 'https:' ? 443 : 80), path: u.pathname + u.search, headers };
+      const mod = createConnection || u.protocol !== 'https:' ? http : https;
+      const req = mod.request(createConnection ? { ...opts, createConnection } : opts, (res) => {
+        let buf = '';
+        res.setEncoding('utf8');
+        res.on('data', (d) => (buf += d));
+        res.on('end', () => {
+          if (res.statusCode !== 200) return finish(new Error(`HTTP ${res.statusCode}`));
+          try { finish(null, JSON.parse(buf)); } catch { finish(new Error('bad JSON reply')); }
+        });
+        res.on('error', finish);
+      });
+      reqs.push(req);
+      req.on('error', finish);
+      req.end(data || undefined);
+    };
+    const proxy = u.protocol === 'https:' && proxyFor(u.hostname);
+    if (!proxy) return send();
+    const pu = new URL(proxy);
+    const target = `${u.hostname}:${u.port || 443}`;
+    const c = http.request({ method: 'CONNECT', hostname: pu.hostname, port: pu.port || 80, path: target, headers: { host: target } });
+    reqs.push(c);
+    c.on('error', finish);
+    c.on('connect', (res, socket) => {
+      if (res.statusCode !== 200) { socket.destroy(); return finish(new Error(`proxy CONNECT ${res.statusCode}`)); }
+      send(() => tls.connect({ socket, servername: u.hostname }));
+    });
+    c.end();
+  });
 }
 
 // Replay the event log into { agents, tasks }. Deterministic given (events, now, roster, opts): task ids are
@@ -310,5 +346,6 @@ function buildState(events = readEvents(), now = Date.now(), R = roster(), opts 
   return { agents, tasks, now };
 }
 
-module.exports = { HOME, EVENTS, STATE_DIR, append, readEvents, parseEvents, usageFromTranscript, buildState, readJson,
-  roster, baseType, capacityOf, queueState, maxWaitMs, pidAlive, RESERVE_MS, QUEUE_TAIL_BYTES, DEFAULT_ROSTER };
+module.exports = { HOME, EVENTS, STATE_DIR, append, outbox, readEvents, parseEvents, usageFromTranscript, buildState, readJson,
+  roster, baseType, capacityOf, queueState, maxWaitMs, pidAlive, RESERVE_MS, QUEUE_TAIL_BYTES, DEFAULT_ROSTER,
+  remoteConfig, hostId, remoteRequest };
