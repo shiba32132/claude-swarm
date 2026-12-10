@@ -30,3 +30,9 @@ Worker https://swarm-queue.shiba32132.workers.dev unchanged (deployed from d5f3d
 - Long-poll for /events ruled out: DO duration billing + Worker redeploy.
 Constraints: reply in Vietnamese; Lead light mode; docs vs code → follow code, list inconsistencies; never put
 tokens in chat/repo/commits; allowMerge false; deploy only with the user's go-ahead.
+
+## Update (same day)
+- Open #1 DONE: live check in a cloud container against the deployed queue — pull gaps 11, 20, (10 reset on a remote
+  event), 20, 41, 60 s; after a local hook event at t=150 the next pull reset to 10 s, then 20 s. No remote errors.
+  Note: sync exits at start if the local log is older than IDLE_MS (touch events.jsonl to test). README now says the
+  first event after an idle stretch can take up to 60 s to show on other machines.

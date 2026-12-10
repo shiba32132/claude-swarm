@@ -193,7 +193,7 @@ Dùng `HTTPS_PROXY` nếu có. Trên Windows: `%LOCALAPPDATA%\nodejs\node.exe ne
 - Từ chối trong hộp thoại xin quyền của chính bạn có thể không kích hoạt `PermissionDenied`; khi đó chỗ được trả sau 60 giây.
 - Bảng chung (`sync.js`): mỗi máy gửi tối đa khoảng 8.600 request/ngày khi bận liên tục (10 giây một lần), khoảng 1.500
   khi rảnh (60 giây một lần), cộng các lần hỏi lại `/admit` khi đang chờ. Gói miễn phí của Durable Objects cho 100.000
-  request/ngày; nhiều máy cùng bận hơn thì tăng `SWARM_SYNC_MS`. Bảng của máy khác trễ tối đa một chu kỳ sync; trên web dashboard dòng Lead hiện
+  request/ngày; nhiều máy cùng bận hơn thì tăng `SWARM_SYNC_MS`. Bảng của máy khác trễ tối đa một chu kỳ sync (đang giãn nhịp thì tới 60 giây cho sự kiện đầu tiên sau lúc rảnh); trên web dashboard dòng Lead hiện
   model `—` (model của Lead chỉ hiện trong pane, theo đúng phiên đang xem).
 - `--no-default-lead` không tắt lời nhắc Lead: lời nhắc vẫn chạy trừ khi dùng `--no-lead-reminder`. Lời nhắc không áp dụng cho
   phiên khởi động bằng `--agent` khác `lead`.
