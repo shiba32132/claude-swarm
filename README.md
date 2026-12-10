@@ -169,6 +169,12 @@ if [ -f /tmp/claude-swarm/install.js ]; then SWARM_SKIP_PLUGIN=1 node /tmp/claud
 
 Script không bao giờ làm hỏng phiên: nếu không tải được repo, phiên vẫn chạy, chỉ là không có swarm.
 
+## Kiểm tra mạng công ty
+
+`node netcheck.js` (không cần admin, không cần cài gì) thử từng host swarm cần: DNS → TLS → mã HTTP, và ai cấp chứng chỉ
+TLS (proxy công ty soi HTTPS sẽ hiện tên lạ ở cột `issuer`). Thêm host khác: `node netcheck.js my.host.com:8443`.
+Dùng `HTTPS_PROXY` nếu có. Trên Windows: `%LOCALAPPDATA%\nodejs\node.exe netcheck.js`.
+
 ## Giới hạn
 
 - Phiên cloud (web/iPhone) chỉ có swarm khi môi trường cloud có setup script chạy `install.js` (xem "Phiên cloud"). Pane Swarm không hiện trên web; dùng log và hàng đợi như bình thường.
