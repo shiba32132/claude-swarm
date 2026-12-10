@@ -332,8 +332,8 @@ test('another theme\'s backdrop, and the terminal, are passed on', async ($, on)
 })
 
 // desktop rewrites a still scene at up to about twice its length, and holds a heavy one still: keep it light.
-// milwaukee-lab's 70,000 is an experiment, to be checked on the desktop app (docs/THEME-GUIDE.md, Size budget).
-const BUDGETS = [['cho-saigon', 46_000], ['milwaukee-lab', 70_000]] as const
+// milwaukee-lab's 70,000 (both floor plans) is an experiment, to be checked on the desktop app (docs/THEME-GUIDE.md, Size budget).
+const BUDGETS = [['cho-saigon', 46_000], ['milwaukee-lab', 70_000], ['milwaukee-lab-sidebar', 70_000]] as const
 test('each theme\'s backdrop stays under its budget, every mode and every slot busy or idle', () => {
   for (const [id, budget] of BUDGETS) for (const shown of ['normal', 'out', 'back'] as const) {
     for (const busy of [[], SLOTS, SLOTS.slice(0, 4), null]) expect(backdropSvg(shown, busy, id).source.length).toBeLessThan(budget)
@@ -486,7 +486,7 @@ test('/swarm-board theme <id> switches both ways (any case, saigon for short); a
   expect(calls.at(-1)).toBe('set cho-saigon')
   const before = calls.length
   const text = await run($, 'theme lagoon')
-  expect(text).toBe('Unknown theme "lagoon". Themes: cho-saigon, milwaukee-lab, none.')
+  expect(text).toBe('Unknown theme "lagoon". Themes: cho-saigon, milwaukee-lab, milwaukee-lab-sidebar, none.')
   expect(calls.length).toBe(before)
   expect(await run($, 'theme')).toContain('cho-saigon (Chợ Sài Gòn) ← current')
 })
@@ -522,12 +522,13 @@ test('the ▾ picker above the shoo icon opens the list; a pick switches the the
   expect(await ui.find({ type: 'Text', text: '↔', in: 'shoo' })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /Không theme/, in: 'shoo' })).toBeUndefined()
 
-  // Row 0 is the ▾ (the icon below it); open, the list takes rows 0-2 and the ▾ row 3.
+  // Row 0 is the ▾ (the icon below it); open, the list takes rows 0-3 and the ▾ row 4.
   await ui.pointer({ type: 'up', x: 1, y: 0, button: 'left' })
   expect((await ui.find({ type: 'Text', text: /Chợ Sài Gòn/, in: 'shoo' }))?.text).toBe('● Chợ Sài Gòn')
-  expect((await ui.find({ type: 'Text', text: /Milwaukee/, in: 'shoo' }))?.text).toBe('○ Milwaukee Lab')
+  expect((await ui.find({ type: 'Text', text: /Milwaukee Lab$/, in: 'shoo' }))?.text).toBe('○ Milwaukee Lab')
+  expect((await ui.find({ type: 'Text', text: /sidebar/, in: 'shoo' }))?.text).toBe('○ Milwaukee Lab · sidebar')
   expect((await ui.find({ type: 'Text', text: /Không theme/, in: 'shoo' }))?.text).toBe('○ Không theme')
-  await ui.pointer({ type: 'up', x: 1, y: 2, button: 'left' })
+  await ui.pointer({ type: 'up', x: 1, y: 3, button: 'left' })
   expect(calls.at(-1)).toBe('clear')
   expect(await run($, 'theme')).toContain('none (Không theme) ← current')
   expect((await ui.find({ type: 'Client' }))?.props.props).toMatchObject({ theme: 'none' })
@@ -688,11 +689,11 @@ test('the picker\'s rows: closed, row 0 is the ▾ and rows 1-3 the icon; open, 
   await ui.pointer({ type: 'up', x: 1, y: 0, button: 'left' })
   expect(await isOpen()).toBe(true)
   expect((await ui.find({ type: 'Text', text: '▴', in: 'shoo' }))).toBeTruthy()
-  // Open: row 3 is the ▾ (closes, picks nothing); rows 4-6 the icon (shoo, list stays open).
-  await ui.pointer({ type: 'up', x: 1, y: 4, button: 'left' })
+  // Open: row 4 is the ▾ (closes, picks nothing); rows 5-7 the icon (shoo, list stays open).
+  await ui.pointer({ type: 'up', x: 1, y: 5, button: 'left' })
   expect(await isOpen()).toBe(true)
   expect(calls).toEqual(['set cho-saigon'])
-  await ui.pointer({ type: 'up', x: 1, y: 3, button: 'left' })
+  await ui.pointer({ type: 'up', x: 1, y: 4, button: 'left' })
   expect(await isOpen()).toBe(false)
   expect(calls).toEqual(['set cho-saigon'])
   // Picking the current theme again closes the list and wears it again.
@@ -700,12 +701,12 @@ test('the picker\'s rows: closed, row 0 is the ▾ and rows 1-3 the icon; open, 
   await ui.pointer({ type: 'up', x: 1, y: 0, button: 'left' })
   expect(await isOpen()).toBe(false)
   expect(calls).toEqual(['set cho-saigon', 'set cho-saigon'])
-  // On none, open: rows 0-2 themes, row 3 the ▾; below it nothing happens.
+  // On none, open: rows 0-3 themes, row 4 the ▾; below it nothing happens.
   await ui.pointer({ type: 'up', x: 1, y: 0, button: 'left' })
-  await ui.pointer({ type: 'up', x: 1, y: 2, button: 'left' })
+  await ui.pointer({ type: 'up', x: 1, y: 3, button: 'left' })
   expect(calls.at(-1)).toBe('clear')
   await ui.pointer({ type: 'up', x: 1, y: 0, button: 'left' })
-  await ui.pointer({ type: 'up', x: 1, y: 4, button: 'left' })
+  await ui.pointer({ type: 'up', x: 1, y: 5, button: 'left' })
   expect(await isOpen()).toBe(true)
   expect(calls.at(-1)).toBe('clear')
   expect((await ui.find({ type: 'Text', text: /Không theme/, in: 'shoo' }))?.text).toBe('● Không theme')
@@ -739,7 +740,7 @@ test('in a narrow gutter the open list cuts its labels to fit', async ($, on) =>
   expect((await ui.find({ type: 'Client' }))?.props.props).toMatchObject({ cols: 7 })
   await ui.pointer({ type: 'up', x: 1, y: 0, button: 'left' })
   const rows = (await ui.findAll({ type: 'Text', in: 'shoo' })).map(t => String((t as any).text)).filter(t => /^[●○]/.test(t))
-  expect(rows).toEqual(['● Chợ S', '○ Milwa', '○ Không'])
+  expect(rows).toEqual(['● Chợ S', '○ Milwa', '○ Milwa', '○ Không'])
   expect(rows.every(r => r.length <= 7)).toBe(true)
   await ui.unmount()
 })
@@ -774,8 +775,10 @@ test('labSvg(): a desk and role plate per slot; busy agents type at their desks,
   expect(count(some, /href="#l[ib]\d"/g)).toBe(5)
   // every drawing it uses is in every mode of the scene
   for (const shown of ['normal', 'out', 'back'] as const) {
-    const scene = backdropSvg(shown, null, 'milwaukee-lab').source
-    for (const [, id] of (idle + busy).matchAll(/href="#(\w+)"/g)) expect(scene).toContain(`id="${id}"`)
+    for (const theme of ['milwaukee-lab', 'milwaukee-lab-sidebar']) {
+      const scene = backdropSvg(shown, null, theme).source
+      for (const [, id] of (idle + busy).matchAll(/href="#(\w+)"/g)) expect(scene).toContain(`id="${id}"`)
+    }
   }
 })
 
@@ -841,4 +844,28 @@ test('on milwaukee-lab the swarm log\'s busy agents type at their desks and the 
   const gone = await $.ui.mount(backdrop('milwaukee-lab', 'desktop'))
   expect(await gone.find({ type: 'Svg' })).toBeFalsy()
   await gone.unmount()
+})
+
+test('milwaukee-lab-sidebar is the same lab for an open sidebar: its own scene, the same look, picked by id or mil-sidebar', async ($, on) => {
+  const sets: ThemeSetArgs[] = []
+  quiet(on, true)
+  mock.clock(on)
+  on('theme.set', (_, e) => (sets.push(e), { value: { isDrawn: true, requestId: 'r' } }) as never)
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  expect(await run($, 'theme mil-sidebar')).toBe('Theme: milwaukee-lab-sidebar (Milwaukee Lab · sidebar) for this session.')
+  expect(await run($, 'theme MILWAUKEE-LAB-SIDEBAR')).toMatch(/^Theme: milwaukee-lab-sidebar/)
+  expect(sets.at(-1)?.backdrop).toEqual({ scene: 'milwaukee-lab-sidebar', glass: { blur: 0, opacity: 0 } })
+  const side = await $.ui.mount(backdrop('milwaukee-lab-sidebar', 'desktop'))
+  const source = String((await side.findAll({ type: 'Svg' }))[0]?.props.source)
+  for (const name of SLOTS) expect(source).toContain(`>${name}</text>`)
+  await side.unmount()
+  // the even plan's scene is another theme's now: passed on
+  const even = await $.ui.mount(backdrop('milwaukee-lab', 'desktop'))
+  expect(await even.find({ type: 'Svg' })).toBeFalsy()
+  await even.unmount()
+  await run($, 'theme mil')
+  expect(sets.at(-1)?.backdrop).toEqual({ scene: 'milwaukee-lab', glass: { blur: 0, opacity: 0 } })
+  expect(sets.at(-1)?.colors).toEqual(sets.at(-2)?.colors)
+  // the two plans differ: the even one centres the hall
+  expect(backdropSvg('normal', null, 'milwaukee-lab').source).not.toBe(backdropSvg('normal', null, 'milwaukee-lab-sidebar').source)
 })

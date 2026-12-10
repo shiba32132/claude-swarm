@@ -5,14 +5,19 @@ import { actor, anim, blink, central, hang, stroll, walker } from '../../tools/k
 import { at, cls, grid, rect } from '../../tools/kit/svg.mjs'
 import { CLIPBOARD, CUP, DRILL, NAILER, SANDWICH, SAW, TABLET, WRENCH, staff } from './characters.mjs'
 import { C } from './palette.mjs'
-import { CAMERAS } from './rooms.mjs'
+import { L } from './layout.mjs'
+import { CAMERAS, logoAt } from './rooms.mjs'
 
 const SPARK = grid(['y.o', '.y.', 'o.y'], {}, -1, -1)
 const SPRAY = grid(['.u.W', 'W.u.', '.W.u'], {}, 0, -1)
 // a red record light, blinking
 const REC = (x, y) => blink(rect(x, y, 1, 1, '#ff2a2a'), [[0, 50]], 1.2)
 
+// a room's own drawing (rooms the chat never covers), moved to where the layout puts that room
+const moved = (dx, s, from) => s.slice(0, from) + at(dx, 0, s.slice(from))
+
 export function stories() {
+  const { dx } = L, dm = dx.manual, da = dx.auto, dh = dx.hall
   let s = ''
 
   // 1. drop test: a tech on the platform lets a drill fall to the pad, it bounces; the cameras record (6s)
@@ -25,6 +30,8 @@ export function stories() {
     s += CAMERAS.map(([x, y, f]) => REC(f ? x + 2 : x - 3, y - 6)).join('')
     s += blink(at(134, 46, bubble('bang')), [[42, 60]], D)
   }
+  s = moved(dx.drop, s, 0)
+  const left = s.length
 
   // 2. wet room: two techs cut concrete blocks with cut-off saws, the water spraying (1s)
   {
@@ -39,11 +46,12 @@ export function stories() {
     for (const [p, x, y, f] of ps) s += still(p, x, y, f) + at(x, y, cls(anim('animation:@ .3s step-end infinite', '50%{translate:-1px 0}'), WRENCH), f)
     s += blink(at(131, 236, SPARK), [[0, 30], [60, 80]], 1.1) + blink(at(131, 250, SPARK), [[20, 50]], 0.9) + blink(at(145, 244, SPARK), [[40, 70]], 1.3)
   }
+  s = moved(dx.left, s, left)
 
   // 4. manual room: three techs fire 18Ga brad nailers into boards on the benches (over the chat: they step aside)
   {
     const D = 5
-    const ps = [[staff('muff', C.a), 186, 58, 'r', 0], [staff('muffl', C.H), 216, 90, 'r', 30], [staff('muff', C.h), 236, 90, 'l', 60]]
+    const ps = [[staff('muff', C.a), 186 + dm, 58, 'r', 0], [staff('muffl', C.H), 216 + dm, 90, 'r', 30], [staff('muff', C.h), 236 + dm, 90, 'l', 60]]
     for (const [p, x, y, f, t] of ps) {
       const tool = cls(anim(`animation:@ ${D}s step-end infinite`, `${t}%{translate:0 1px}${t + 6}%{translate:0}`), NAILER)
       s += hang(p, x, y, f, still(p, x, y, f === 'l') + at(x, y, tool, f === 'l') + blink(at(x, y, bubble('bang')), [[t, t + 12]], D))
@@ -52,16 +60,17 @@ export function stories() {
 
   // 5. auto performance room: robot arms cycle the tools, an inspector with a clipboard walks the line (14s)
   {
-    for (const [x, y, d] of [[260, 33, 0], [296, 33, -1], [278, 61, -2]]) {
+    for (const [x, y, d] of [[260 + da, 33, 0], [296 + da, 33, -1], [278 + da, 61, -2]]) {
       const arm = grid(['GGGGGGGGGGk', 'GgggggggGGk'], {}, 0, -1)
       s += at(x + 15, y, cls(anim(`animation:@ 3s ease-in-out ${d}s infinite alternate`, 'to{rotate:-35deg}'), arm)) + at(x + 15, y, grid(['kk', 'kk'], {}, -1, -1))
       s += blink(at(x + 11, y - 2, grid(['x'], {}, 0, 0)), [[0, 50]], 0.2)
     }
     const insp = staff('long', C.a)
-    s += central(o => walker(insp, o), { track: [[0, 256, 100, 'r'], [45, 322, 100, 'r'], [50, 322, 100, 'l'], [95, 256, 100, 'l'], [100, 256, 100, 'r']], dur: 14, carry: CLIPBOARD,
+    s += central(o => walker(insp, o), { track: [[0, 256 + da, 100, 'r'], [45, 322 + da, 100, 'r'], [50, 322 + da, 100, 'l'], [95, 256 + da, 100, 'l'], [100, 256 + da, 100, 'r']], dur: 14, carry: CLIPBOARD,
       shows: [[bubble('ok'), [[45, 55]]], [bubble('chart'), [[95, 100]]]] })
   }
 
+  const right = s.length
   // 6. battery & thermal lab: the chamber glows, the heat map shifts, a tech watches it, another loads packs
   {
     s += blink(rect(455, 163, 18, 4, C.O) + rect(455, 165, 18, 3, C.o), [[0, 60]], 2.4) + rect(455, 167, 18, 2, C.R)
@@ -78,13 +87,14 @@ export function stories() {
     s += blink(grid(['yy'], {}, 410, 242), [[30, 90]], 1.6)
     s += still(t2, 454, 296, true) + blink(at(454, 296, bubble('ok')), [[20, 40]], 9)
   }
+  s = moved(dx.right, s, right)
 
   // ---------- the hall: only people, so they can step aside for the chat ----------
   // café tables: eating, drinking, talking
   {
     const D = 12
-    const tables = [[196, 126, staff('hair', C.a), staff('long', C.H), 'food', 'dots'], [364, 128, staff('long', C.a), staff('hair', C.h), 'coffee', 'heart'],
-      [196, 266, staff('hair', C.H), staff('long', C.h), 'dots', 'ok'], [364, 268, staff('hair', C.h), staff('long', C.a), 'ask', 'coffee']]
+    const tables = [[196 + dh, 126, staff('hair', C.a), staff('long', C.H), 'food', 'dots'], [364 + dh, 128, staff('long', C.a), staff('hair', C.h), 'coffee', 'heart'],
+      [196 + dh, 266, staff('hair', C.H), staff('long', C.h), 'dots', 'ok'], [364 + dh, 268, staff('hair', C.h), staff('long', C.a), 'ask', 'coffee']]
     tables.forEach(([x, y, a, b, ia, ib], j) => {
       const t = (j * 23) % 60
       s += hang(a, x - 10, y + 3, 'r', seated(a, x - 10, y + 3, false, C.G) + at(x - 10, y + 1, j % 2 ? CUP : SANDWICH) + blink(at(x - 10, y + 1, bubble(ia)), [[t, t + 16]], D))
@@ -94,12 +104,13 @@ export function stories() {
   // two colleagues talking shop by the logo
   {
     const D = 10, a = staff('hair', C.a, '#4a3a2a'), b = staff('long', C.h)
-    s += hang(a, 236, 284, 'r', still(a, 236, 284) + blink(at(236, 284, bubble('bolt')), [[0, 20]], D))
-    s += hang(b, 250, 284, 'l', still(b, 250, 284, true) + blink(at(250, 284, bubble('ok')), [[30, 50]], D))
+    const x = 236 + dh
+    s += hang(a, x, 284, 'r', still(a, x, 284) + blink(at(x, 284, bubble('bolt')), [[0, 20]], D))
+    s += hang(b, x + 14, 284, 'l', still(b, x + 14, 284, true) + blink(at(x + 14, 284, bubble('ok')), [[30, 50]], D))
   }
-  // walking through: one with a tablet, one with a battery pack, someone coming in at the doors
-  s += central(o => walker(staff('long', C.a), o), { track: [[0, 206, 112, 'r'], [100, 392, 190, 'r']], dur: 22, delay: -3, carry: TABLET })
-  s += central(o => walker(staff('hair', C.H), o), { track: [[0, 392, 262, 'l'], [100, 168, 246, 'l']], dur: 26, delay: -10, carry: grid(['RRk', 'kkk'], {}, 4, -8) })
-  s += stroll(staff('hair', C.a, '#4a3a2a'), [280, 312], [286, 112], 8, -6)
+  // walking through, door to door: one with a tablet, one with a battery pack, someone coming in at the entrance
+  s += central(o => walker(staff('long', C.a), o), { track: [[0, 206 + dm, 112, 'r'], [100, L.hr - 3, 190, 'r']], dur: 22, delay: -3, carry: TABLET })
+  s += central(o => walker(staff('hair', C.H), o), { track: [[0, L.hr - 3, 262, 'l'], [100, L.left + 3, 246, 'l']], dur: 26, delay: -10, carry: grid(['RRk', 'kkk'], {}, 4, -8) })
+  s += stroll(staff('hair', C.a, '#4a3a2a'), [logoAt().x, 312], [logoAt().x + 6, 112], 8, -6)
   return s
 }

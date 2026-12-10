@@ -1,17 +1,20 @@
 // The milwaukee-lab theme: a Milwaukee Tool test lab seen from above, its rooms in an upside-down U around the red
-// central hall. Built by `node tools/build-scene.mjs milwaukee-lab` into hooks/scene-milwaukee-lab.ts; see docs/THEME-GUIDE.md.
+// central hall, on the even floor plan (a closed sidebar; milwaukee-lab-sidebar is the same lab for an open one).
+// Built by `node tools/build-scene.mjs milwaukee-lab` into hooks/scene-milwaukee-lab.ts; see docs/THEME-GUIDE.md.
 import { BUBBLE_DEFS } from './characters.mjs'
 import { LAB_CSS, LAB_DEFS, LAB_KEEP } from './lab.mjs'
+import { EVEN, useLayout } from './layout.mjs'
 import { floors, logo, plates, props, walls } from './rooms.mjs'
 import { stories } from './stories.mjs'
 
-export default {
-  id: 'milwaukee-lab',
-  file: 'scene-milwaukee-lab.ts',
+// the theme on a floor plan from layout.mjs
+export const lab = (id, layout) => ({
+  id,
+  file: `scene-${id}.ts`,
   about: "the lab's day",
   // an experiment: desktop may not hold a scene this heavy still (see docs/THEME-GUIDE.md, Size budget)
   budget: 70_000,
-  draw: () => floors() + logo() + props() + walls() + stories() + plates(),
+  draw: () => (useLayout(layout), floors() + logo() + props() + walls() + stories() + plates()),
   defs: BUBBLE_DEFS + LAB_DEFS,
   keep: LAB_KEEP,
   css: {
@@ -22,4 +25,6 @@ export default {
       '.wl{fill:#0e0e10}.dr{fill:#45484d}.gl{stroke:#3c5a66}',
     extra: LAB_CSS,
   },
-}
+})
+
+export default lab('milwaukee-lab', EVEN)

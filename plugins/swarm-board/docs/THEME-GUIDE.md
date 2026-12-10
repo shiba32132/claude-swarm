@@ -82,10 +82,17 @@ hall's nook below the room) and `li0`–`li3`/`lb0`–`lb3` (idle agents, facing
 (`lt`, `lu`, `l1`–`l3`); see `themes/milwaukee-lab/lab.mjs`. Whatever it draws, it sits on its own opaque floor, since
 it is not sliced like the scene.
 
+**Floor plans.** The mod cannot tell whether the desktop sidebar is open, so a theme that wants both an even layout and
+one that keeps clear of the sidebar ships each as its own theme from one set of art: milwaukee-lab's `layout.mjs` holds
+the walls and each room's x offset (`EVEN` for milwaukee-lab, `SIDEBAR` for milwaukee-lab-sidebar), its `index.mjs`
+exports `lab(id, layout)`, and `themes/milwaukee-lab-sidebar/index.mjs` is two lines. People routed through
+`central`/`hang`/`stroll` get the offset in their coordinates (the kit walks them aside by absolute x); everything else
+is moved with `at(dx, 0, …)`.
+
 **Size budget.** The backdrop (a scene plus the agent market, about 2,300 characters) must stay under 46,000
 characters, since desktop rewrites a still scene at up to twice its length (`hooks/register.test.tsx`). The build
 warns when a scene passes 43,600. A theme may set its own `budget` (the build then warns at the same share of it, and
-the test's `BUDGETS` table names it): milwaukee-lab's 70,000 is an experiment. The 46,000 rule came from desktop
+the test's `BUDGETS` table names it): milwaukee-lab's 70,000 (both floor plans) is an experiment. The 46,000 rule came from desktop
 holding a heavy scene still (no animation), so a bigger budget must be checked on the desktop app before it is trusted. To save room: draw each body or thing once in `<defs>` and `<use>` it, prefer
 `grids` over many `grid`s, and reuse animations (identical rules share one class).
 

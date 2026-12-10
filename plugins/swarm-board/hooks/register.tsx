@@ -6,6 +6,7 @@ import { makeColors } from './make-colors.js'
 import { DEF, MIL } from './palette.js'
 import { SCENE_BACK, SCENE_MS, SCENE_NORMAL, SCENE_OUT } from './scene.js'
 import * as LAB from './scene-milwaukee-lab.js'
+import * as LAB_SIDEBAR from './scene-milwaukee-lab-sidebar.js'
 
 // Reads the event log written by the swarm hook (~/.claude/swarm/events.jsonl), plus the other machines'
 // events the shared queue's sync.js copies to remote-events.jsonl, and draws agent status + task history
@@ -341,24 +342,23 @@ const LOOK: ThemeSetArgs = {
 // ---------- the milwaukee-lab look ----------
 // Concrete greys and Milwaukee red; the person's message is a red block with white words (a deep red at night).
 const milMade = makeColors(MIL)
-const MIL_BASE: ThemeSetArgs = {
-  colors: {
-    ...milMade.theme,
-    inputs: {
-      light: { ...milMade.theme.inputs.light, 'bg-user-message': '#db011c', 'text-user-message': '#ffffff' },
-      dark: { ...milMade.theme.inputs.dark, 'bg-user-message': '#6a0c18', 'text-user-message': '#f3ead8' },
-    },
+const MIL_COLORS: ThemeSetArgs['colors'] = {
+  ...milMade.theme,
+  inputs: {
+    light: { ...milMade.theme.inputs.light, 'bg-user-message': '#db011c', 'text-user-message': '#ffffff' },
+    dark: { ...milMade.theme.inputs.dark, 'bg-user-message': '#6a0c18', 'text-user-message': '#f3ead8' },
   },
-  backdrop: { scene: 'milwaukee-lab', glass: { blur: 0, opacity: 0 } },
 }
-const MIL_LOOK: ThemeSetArgs = {
-  ...MIL_BASE,
+// both floor plans wear the same look; only the backdrop's scene differs
+const milBase = (scene: string): ThemeSetArgs => ({ colors: MIL_COLORS, backdrop: { scene, glass: { blur: 0, opacity: 0 } } })
+const milLook = (scene: string): ThemeSetArgs => ({
+  ...milBase(scene),
   style: {
     Heading: { fontWeight: 'bold' },
     UserMessage: { backgroundColor: 'bg-user-message', color: 'text-user-message', radius: 2, paddingX: 12, shadow: { x: 3, y: 3, blur: 0, color: '#1c1c1c55' } },
     ToolUse: { fontFamily: ['mono'], radius: 0, paddingX: 8 },
   },
-}
+})
 
 // The themes a session can pick (/swarm-board theme, the ▾ picker by the shoo icon). `look` is set, or `base` on an
 // older build that refuses `style`; a theme with no look (none) leaves the app's own look: picking it clears the theme.
@@ -375,8 +375,9 @@ const SAIGON: Scene = {
   agents: marketSvg,
   agentsAlt: 'in the top-left corner a stall for each of the swarm\'s agents, empty while it works',
 }
-const MILWAUKEE: Scene = {
-  modes: { normal: LAB.SCENE_NORMAL, out: LAB.SCENE_OUT, back: LAB.SCENE_BACK },
+// the lab on either floor plan: even (a closed sidebar) or with the left 97 units left to an open sidebar
+const milScene = (m: { SCENE_NORMAL: string; SCENE_OUT: string; SCENE_BACK: string }): Scene => ({
+  modes: { normal: m.SCENE_NORMAL, out: m.SCENE_OUT, back: m.SCENE_BACK },
   alt: {
     normal: 'A pixel-art tool test lab seen from above: rooms for drop, wet, loud, manual and automated tests, battery and torque labs, around a red central hall with café tables',
     out: 'The lab crew steps aside to the edges to leave the middle clear',
@@ -384,10 +385,12 @@ const MILWAUKEE: Scene = {
   },
   agents: labSvg,
   agentsAlt: 'in the top-right corner a desk for each of the swarm\'s agents, the agent typing there while it works and at the snack table otherwise',
-}
+})
 const THEMES: Theme[] = [
   { id: 'cho-saigon', label: 'Chợ Sài Gòn', aliases: ['saigon'], look: LOOK, base: BASE, scene: SAIGON },
-  { id: 'milwaukee-lab', label: 'Milwaukee Lab', aliases: ['milwaukee', 'mil'], look: MIL_LOOK, base: MIL_BASE, scene: MILWAUKEE },
+  { id: 'milwaukee-lab', label: 'Milwaukee Lab', aliases: ['milwaukee', 'mil'], look: milLook('milwaukee-lab'), base: milBase('milwaukee-lab'), scene: milScene(LAB) },
+  { id: 'milwaukee-lab-sidebar', label: 'Milwaukee Lab · sidebar', aliases: ['mil-sidebar'], look: milLook('milwaukee-lab-sidebar'),
+    base: milBase('milwaukee-lab-sidebar'), scene: milScene(LAB_SIDEBAR) },
   { id: 'none', label: 'Không theme', aliases: [] },
 ]
 const findTheme = (name: string) => {
