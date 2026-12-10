@@ -11,6 +11,10 @@ const core = require('./queue-core');
 
 const HOME = process.env.SWARM_HOME || path.join(os.homedir(), '.claude', 'swarm');
 const EVENTS = path.join(HOME, 'events.jsonl');
+// Other machines' events, copied from the shared queue by sync.js. Older than REMOTE_FRESH_MS (sync stopped,
+// queue unreachable): ignored, the board shows this machine only.
+const REMOTE_EVENTS = path.join(HOME, 'remote-events.jsonl');
+const REMOTE_FRESH_MS = 90e3;
 const STATE_DIR = path.join(HOME, 'state');
 
 // Roster: display slots per subagent type. Edit roster.json to change names/capacity.
@@ -48,10 +52,10 @@ function append(ev, mirror = true) {
 const { baseType, STALE_MS, RESERVE_MS, takeDispatch } = core;
 
 // Read the event log, or only its newest `maxBytes` (starting at the first full line) when given.
-function readEvents(maxBytes = Infinity) {
+function readEvents(maxBytes = Infinity, file = EVENTS) {
   let text = '';
   try {
-    const fd = fs.openSync(EVENTS, 'r');
+    const fd = fs.openSync(file, 'r');
     try {
       const size = fs.fstatSync(fd).size;
       const len = Math.min(size, maxBytes);
@@ -63,6 +67,22 @@ function readEvents(maxBytes = Infinity) {
     } finally { fs.closeSync(fd); }
   } catch { return []; }
   return parseEvents(text);
+}
+
+// This machine's events plus the fresh copy of every other machine's (deduped: two syncs may both append).
+// Without one, exactly readEvents().
+function allEvents(now = Date.now()) {
+  const local = readEvents();
+  let remote = [];
+  try { if (now - fs.statSync(REMOTE_EVENTS).mtimeMs <= REMOTE_FRESH_MS) remote = readEvents(4 * 1024 * 1024, REMOTE_EVENTS); } catch { /* none */ }
+  return mergeEvents(local, remote);
+}
+// Clocks of machines differ a little; the board replays everything in ts order.
+function mergeEvents(local, remote) {
+  if (!remote.length) return local;
+  const seen = new Set();
+  remote = remote.filter((e) => { const k = JSON.stringify(e); return !seen.has(k) && seen.add(k); });
+  return [...local, ...remote].sort((a, b) => a.ts - b.ts);
 }
 
 // JSONL text -> events (subagent types without their plugin prefix); torn lines are skipped.
@@ -223,8 +243,9 @@ function remoteRequest(cfg, method, p, body, timeoutMs = remoteTimeoutMs()) {
 // Replay the event log into { agents, tasks }. Deterministic given (events, now, roster, opts): task ids are
 // lead `${sid}:${ts}`, worker = agent id, queued `q:<tuid>`, so the pane can replay the same fixture.
 // opts.alive(pid) (default: process liveness) and opts.maxWaitMs (default: maxWaitMs()) are the only
-// inputs from the environment.
-function buildState(events = readEvents(), now = Date.now(), R = roster(), opts = {}) {
+// inputs from the environment. Events with a `host` come from another machine (allEvents): their pids mean
+// nothing here, they end by the shared queue's proc_gone {host, pids} instead.
+function buildState(events = allEvents(), now = Date.now(), R = roster(), opts = {}) {
   const alive = opts.alive || memoAlive();
   const maxWait = opts.maxWaitMs ?? maxWaitMs();
   const tasks = [];
@@ -236,6 +257,7 @@ function buildState(events = readEvents(), now = Date.now(), R = roster(), opts 
   const lastTsOfCpid = new Map(); // Claude Code pid -> ts of its newest event
   const lastSeen = new Map(); // slot -> ts
   const lastModel = new Map(); // type -> model
+  const goneAt = new Map(); // `${host}:${pid}` -> ts of its last proc_gone
 
   const slotFor = (type, aid) => {
     const r = R.find((x) => x.type === type);
@@ -255,11 +277,12 @@ function buildState(events = readEvents(), now = Date.now(), R = roster(), opts 
   };
 
   for (const e of events) {
-    if (e.cpid) lastTsOfCpid.set(e.cpid, Math.max(lastTsOfCpid.get(e.cpid) || 0, e.ts));
+    if (e.cpid && !e.host) lastTsOfCpid.set(e.cpid, Math.max(lastTsOfCpid.get(e.cpid) || 0, e.ts));
+    if (e.ev === 'proc_gone' && Array.isArray(e.pids)) for (const p of e.pids) goneAt.set(`${e.host}:${p}`, Math.max(goneAt.get(`${e.host}:${p}`) || 0, e.ts));
     if (e.ev === 'lead_start') {
       cancelWaiters(e);
       const t = { id: `${e.sid}:${e.ts}`, kind: 'lead', type: e.type || 'lead', agent: 'Lead', desc: e.prompt,
-        status: 'running', start: e.ts, end: null, sid: e.sid, cwd: e.cwd, requestedBy: e.user || 'you', cpid: e.cpid };
+        status: 'running', start: e.ts, end: null, sid: e.sid, cwd: e.cwd, requestedBy: e.user || 'you', cpid: e.cpid, host: e.host };
       const prev = leadOpen.get(e.sid);
       if (prev && prev.status === 'running') { prev.status = 'interrupted'; prev.end = e.ts; }
       leadOpen.set(e.sid, t); tasks.push(t); lastSeen.set('Lead', e.ts);
@@ -275,7 +298,7 @@ function buildState(events = readEvents(), now = Date.now(), R = roster(), opts 
       if (!e.tuid || queuedByTuid.has(e.tuid)) continue; // duplicate: keep the first
       const t = { id: `q:${e.tuid}`, kind: 'worker', type: e.type, agent: '', desc: e.desc || e.type,
         status: 'queued', start: e.ts, end: null, sid: e.sid, cwd: e.cwd, requestedBy: 'Lead', background: e.bg,
-        queuedAt: e.ts, pid: e.pid, cpid: e.cpid };
+        queuedAt: e.ts, pid: e.pid, cpid: e.cpid, host: e.host };
       queuedByTuid.set(e.tuid, t); tasks.push(t);
     } else if (e.ev === 'queue_timeout') {
       const t = e.tuid ? queuedByTuid.get(e.tuid) : undefined;
@@ -294,7 +317,7 @@ function buildState(events = readEvents(), now = Date.now(), R = roster(), opts 
       const d = takeDispatch(dispatchQ.get(`${e.sid}|${e.type}`), e.ts);
       const t = { id: e.aid, kind: 'worker', type: e.type, desc: d ? d.desc : e.type, brief: d && d.brief,
         status: 'running', start: e.ts, end: null, sid: e.sid, cwd: e.cwd, requestedBy: 'Lead', background: d && d.bg,
-        cpid: e.cpid || (d && d.cpid) };
+        cpid: e.cpid || (d && d.cpid), host: e.host };
       if (d && d.waitedMs != null) t.waitedMs = d.waitedMs;
       t.agent = slotFor(e.type, e.aid);
       byAgentId.set(e.aid, t); tasks.push(t); lastSeen.set(t.agent, e.ts);
@@ -311,14 +334,20 @@ function buildState(events = readEvents(), now = Date.now(), R = roster(), opts 
   }
   // best guess for when a crashed process stopped: the newest event its Claude Code process wrote
   const diedAt = (t) => Math.max(t.start, lastTsOfCpid.get(t.cpid) || 0);
+  // when process `pid` of task t ended, or 0 while it runs (another machine's: as its proc_gone says)
+  const deadAt = (t, pid) => {
+    if (!t.host) return alive(pid) ? 0 : diedAt(t);
+    const g = goneAt.get(`${t.host}:${pid}`) || 0;
+    return pid && g >= t.start ? g : 0;
+  };
   for (const t of tasks) {
     if (t.status !== 'running' && t.status !== 'queued') continue;
     // its Claude Code process crashed / was killed without a session_end
-    if (!alive(t.cpid)) { t.status = 'interrupted'; t.end = diedAt(t); }
+    if (deadAt(t, t.cpid)) { t.end = deadAt(t, t.cpid); t.status = 'interrupted'; }
     else if (t.status === 'running' && now - t.start > STALE_MS) t.status = 'lost';
     // a waiter that outlived the max wait without a timeout event, or whose hook process died
     else if (t.status === 'queued' && now - t.start > maxWait + RESERVE_MS) { t.status = 'interrupted'; t.end = t.start + maxWait + RESERVE_MS; }
-    else if (t.status === 'queued' && !alive(t.pid)) { t.status = 'interrupted'; t.end = diedAt(t); }
+    else if (t.status === 'queued' && deadAt(t, t.pid)) { t.end = deadAt(t, t.pid); t.status = 'interrupted'; }
   }
   const queuedOf = (type) => tasks.filter((t) => t.status === 'queued' && t.type === type).length;
 
@@ -352,6 +381,6 @@ function buildState(events = readEvents(), now = Date.now(), R = roster(), opts 
   return { agents, tasks, now };
 }
 
-module.exports = { HOME, EVENTS, STATE_DIR, append, outbox, readEvents, parseEvents, usageFromTranscript, buildState, readJson,
+module.exports = { HOME, EVENTS, REMOTE_EVENTS, STATE_DIR, append, outbox, readEvents, allEvents, mergeEvents, parseEvents, usageFromTranscript, buildState, readJson,
   roster, baseType, capacityOf, queueState, maxWaitMs, pidAlive, RESERVE_MS, QUEUE_TAIL_BYTES, DEFAULT_ROSTER,
   remoteConfig, hostId, remoteRequest, proxyFor };

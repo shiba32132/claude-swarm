@@ -37,3 +37,7 @@
 {"ts":1799999350000,"ev":"lead_stop","sid":"sd","cwd":"/w/cli","last":"done","cost":0.5,"model":"claude-opus-5-5"}
 {"ts":1799999900000,"ev":"queued","sid":"sa","cwd":"/w/app","tuid":"tq3","type":"coder","desc":"second opus task","busy":1,"cap":1}
 {"ts":1799999910000,"ev":"queued","sid":"sa","cwd":"/w/app","tuid":"tq3","type":"coder","desc":"DUPLICATE","busy":1,"cap":1}
+{"ts":1799999920000,"ev":"agent_start","sid":"sf","cwd":"/w/far","aid":"f1","type":"tester","host":"vm-far","cpid":2147480000}
+{"ts":1799999930000,"ev":"lead_start","sid":"sg","cwd":"/w/far","type":"main","prompt":"far lead","user":"dev","host":"vm-far","cpid":2147480001}
+{"ts":1799999940000,"ev":"proc_gone","host":"vm-far","pids":[2147480001]}
+{"ts":1799999950000,"ev":"proc_gone","host":"vm-near","pids":[2147480000]}

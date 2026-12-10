@@ -3,8 +3,9 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Snapshot, SwarmAgent, SwarmTask, View } from '../types'
 
-// Reads the event log written by the swarm hook (~/.claude/swarm/events.jsonl)
-// and draws agent status + task history in a pane beside the chat.
+// Reads the event log written by the swarm hook (~/.claude/swarm/events.jsonl), plus the other machines'
+// events the shared queue's sync.js copies to remote-events.jsonl, and draws agent status + task history
+// in a pane beside the chat.
 
 const PANE = 'swarm-board'
 const TITLE = 'Swarm'
@@ -14,6 +15,7 @@ const PAGE = 15
 const STALE_MS = 6 * 3600e3
 const RESERVE_MS = 60e3 // a granted dispatch holds a slot this long while waiting for its agent_start
 const DEFAULT_MAX_WAIT_S = 1800 // SWARM_QUEUE_MAX_WAIT_S default, as in dashboard/lib.js
+const REMOTE_FRESH_MS = 90e3 // an older copy of the other machines' events is ignored, as in dashboard/lib.js
 
 const snapshot = atom({ plugin: 'swarm-board', key: 'snapshot' } as const,
   { agents: [], tasks: [], at: 0, source: '' } as Snapshot, { shape: 'snapshot-1' })
@@ -79,7 +81,8 @@ function takeDispatch(q: Ev[] | undefined, ts: number): Ev | undefined {
   return q.shift()
 }
 
-// Same replay as dashboard/lib.js buildState, kept in step with it.
+// Same replay as dashboard/lib.js buildState, kept in step with it. Events with a `host` come from another
+// machine and end by the shared queue's proc_gone {host, pids}; the pane checks no pids of its own.
 export function build(events: Ev[], now: number, maxWaitMs = DEFAULT_MAX_WAIT_S * 1000): { agents: SwarmAgent[]; tasks: SwarmTask[] } {
   const tasks: SwarmTask[] = []
   const byAid = new Map<string, SwarmTask>()
@@ -90,6 +93,8 @@ export function build(events: Ev[], now: number, maxWaitMs = DEFAULT_MAX_WAIT_S 
   const sidOf = new Map<SwarmTask, string>()
   const waiting = new Map<string, SwarmTask>() // tuid -> queued task
   const waited = new Map<Ev, number>() // dispatch -> ms it spent queued
+  const procOf = new Map<SwarmTask, Ev>() // another machine's task -> its event (host, cpid, pid)
+  const goneAt = new Map<string, number>() // `${host}:${pid}` -> ts of its last proc_gone
   // First slot of the role with a free seat (running < capacity); all full: the least loaded one.
   const slotFor = (type: string) => {
     const r = ROSTER.find(x => x.type === type)
@@ -104,6 +109,7 @@ export function build(events: Ev[], now: number, maxWaitMs = DEFAULT_MAX_WAIT_S 
   }
   for (const e of events) {
     if (e.type) e.type = String(e.type).split(':').pop() // plugin prefix off, as lib.baseType
+    if (e.ev === 'proc_gone' && Array.isArray(e.pids)) for (const p of e.pids) goneAt.set(`${e.host}:${p}`, Math.max(goneAt.get(`${e.host}:${p}`) ?? 0, e.ts))
     if (e.ev === 'lead_start') {
       cancelWaiters(e)
       const prev = leadOpen.get(e.sid)
@@ -111,6 +117,7 @@ export function build(events: Ev[], now: number, maxWaitMs = DEFAULT_MAX_WAIT_S 
       const t: SwarmTask = { id: `${e.sid}:${e.ts}`, type: 'lead', agent: 'Lead', desc: e.prompt ?? '', status: 'running',
         start: e.ts, end: null, cost: null, model: null, requestedBy: e.user || 'you', cwd: e.cwd ?? '' }
       leadOpen.set(e.sid, t); sidOf.set(t, e.sid); tasks.push(t); lastSeen.set('Lead', e.ts)
+      if (e.host) procOf.set(t, e)
     } else if (e.ev === 'lead_stop') {
       cancelWaiters(e)
       const t = leadOpen.get(e.sid)
@@ -124,6 +131,7 @@ export function build(events: Ev[], now: number, maxWaitMs = DEFAULT_MAX_WAIT_S 
       const t: SwarmTask = { id: `q:${e.tuid}`, type: e.type, agent: '', desc: e.desc ?? e.type, brief: e.brief, status: 'queued',
         start: e.ts, end: null, cost: null, model: null, requestedBy: 'Lead', cwd: e.cwd ?? '', tuid: e.tuid }
       waiting.set(e.tuid, t); sidOf.set(t, e.sid); tasks.push(t)
+      if (e.host) procOf.set(t, e)
     } else if (e.ev === 'queue_timeout') {
       const t = e.tuid ? waiting.get(e.tuid) : undefined
       if (t && t.status === 'queued') {
@@ -148,6 +156,7 @@ export function build(events: Ev[], now: number, maxWaitMs = DEFAULT_MAX_WAIT_S 
       if (d && waited.has(d)) t.waitedMs = waited.get(d)
       t.agent = slotFor(e.type)
       byAid.set(e.aid, t); sidOf.set(t, e.sid); tasks.push(t); lastSeen.set(t.agent, e.ts)
+      if (e.host) procOf.set(t, { ...e, cpid: e.cpid || d?.cpid })
     } else if (e.ev === 'agent_stop') {
       const t = byAid.get(e.aid)
       if (t) {
@@ -161,10 +170,19 @@ export function build(events: Ev[], now: number, maxWaitMs = DEFAULT_MAX_WAIT_S 
       }
     }
   }
-  for (const t of tasks) if (t.status === 'running' && now - t.start > STALE_MS) t.status = 'lost'
-  // A waiter that outlived the max wait without a dispatch or queue_timeout (its hook died).
+  // when process `pid` of another machine's task ended (its proc_gone), or 0
+  const deadAt = (e: Ev | undefined, t: SwarmTask, pid: unknown) => {
+    const g = e && pid ? goneAt.get(`${e.host}:${pid}`) ?? 0 : 0
+    return g >= t.start ? g : 0
+  }
   for (const t of tasks) {
-    if (t.status === 'queued' && now - t.start > maxWaitMs + RESERVE_MS) { t.status = 'interrupted'; t.end = t.start + maxWaitMs + RESERVE_MS }
+    if (t.status !== 'running' && t.status !== 'queued') continue
+    const p = procOf.get(t)
+    if (deadAt(p, t, p?.cpid)) { t.end = deadAt(p, t, p?.cpid); t.status = 'interrupted' }
+    else if (t.status === 'running' && now - t.start > STALE_MS) t.status = 'lost'
+    // A waiter that outlived the max wait without a dispatch or queue_timeout (its hook died).
+    else if (t.status === 'queued' && now - t.start > maxWaitMs + RESERVE_MS) { t.status = 'interrupted'; t.end = t.start + maxWaitMs + RESERVE_MS }
+    else if (t.status === 'queued' && deadAt(p, t, p?.pid)) { t.end = deadAt(p, t, p?.pid); t.status = 'interrupted' }
   }
   const agent = (name: string, type: string, icon: string, capacity: number): SwarmAgent => {
     const mine = tasks.filter(t => t.agent === name)
@@ -181,10 +199,41 @@ export function build(events: Ev[], now: number, maxWaitMs = DEFAULT_MAX_WAIT_S 
 }
 
 let logPath = ''
+let remotePath = ''
 let maxWaitMs = 0
-let seenSize = -1
-let seenMtime = 0
+let seen = ''
 
+// The newest MAX_READ of a JSONL file as events; [] when missing. `fresh` false: ignore it, and so a copy of
+// the other machines' events older than REMOTE_FRESH_MS (sync stopped, queue unreachable) shows nothing.
+async function readLog($: EngineInterface, path: string, st: { size: number } | null): Promise<Ev[]> {
+  if (!st) return []
+  let text = ''
+  try {
+    const offset = Math.max(0, st.size - MAX_READ)
+    text = await $.fs.read(path, { offset, length: st.size - offset })
+    if (offset > 0) text = text.slice(text.indexOf('\n') + 1)
+  } catch {
+    return []
+  }
+  const events: Ev[] = []
+  for (const line of text.split('\n')) {
+    if (!line) continue
+    try {
+      const e = JSON.parse(line)
+      if (e.type) e.type = String(e.type).split(':').pop()
+      events.push(e)
+    } catch { /* torn line */ }
+  }
+  return events
+}
+
+// Merge another machine's events into this one's: deduped (two syncs may both append), in ts order.
+export function mergeEvents(local: Ev[], remote: Ev[]): Ev[] {
+  if (!remote.length) return local
+  const keys = new Set<string>()
+  const fresh = remote.filter(e => { const k = JSON.stringify(e); return !keys.has(k) && !!keys.add(k) })
+  return [...local, ...fresh].sort((a, b) => a.ts - b.ts)
+}
 
 async function refresh($: EngineInterface) {
   try {
@@ -193,33 +242,21 @@ async function refresh($: EngineInterface) {
       const home = (await $.env.get('SWARM_HOME')) ??
         `${(await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE')) ?? ''}/.claude/swarm`
       logPath = `${home}/events.jsonl`
+      remotePath = `${home}/remote-events.jsonl`
       const w = Number((await $.env.get('SWARM_QUEUE_MAX_WAIT_S')) || DEFAULT_MAX_WAIT_S)
       maxWaitMs = (Number.isFinite(w) && w > 0 ? w : DEFAULT_MAX_WAIT_S) * 1000
     }
-    let text = ''
-    try {
-      const st = await $.fs.stat(logPath)
-      const mtime = st.mtimeMs
-      if (st.size === seenSize && mtime === seenMtime) {
-        await update($, snapshot, s => ({ ...s, at: now })) // keep ages/elapsed ticking
-        return
-      }
-      seenSize = st.size; seenMtime = mtime
-      const offset = Math.max(0, st.size - MAX_READ)
-      text = await $.fs.read(logPath, { offset, length: st.size - offset })
-      if (offset > 0) text = text.slice(text.indexOf('\n') + 1)
-    } catch {
-      text = ''
+    const stat = async (p: string) => { try { return await $.fs.stat(p) } catch { return null } }
+    const st = await stat(logPath)
+    let rst = await stat(remotePath)
+    if (rst && now - rst.mtimeMs > REMOTE_FRESH_MS) rst = null
+    const key = `${st?.size}:${st?.mtimeMs}|${rst?.size}:${rst?.mtimeMs}`
+    if (key === seen) {
+      await update($, snapshot, s => ({ ...s, at: now })) // keep ages/elapsed ticking
+      return
     }
-    const events: Ev[] = []
-    for (const line of text.split('\n')) {
-      if (!line) continue
-      try {
-        const e = JSON.parse(line)
-        if (e.type) e.type = String(e.type).split(':').pop()
-        events.push(e)
-      } catch { /* torn line */ }
-    }
+    seen = key
+    const events = mergeEvents(await readLog($, logPath, st), await readLog($, remotePath, rst))
     const { agents, tasks } = build(events, now, maxWaitMs)
     await update($, snapshot, () => ({ agents, tasks, at: now, source: logPath }))
   } catch (err) {
@@ -240,7 +277,7 @@ export const register: Register = on => {
     const r = await $.ui.open({ id: PANE, title: TITLE })
     await refresh($)
     // 0.1.5: say what the surface answered, so an empty pane can be told apart from an unplaced one
-    return { text: r.isPlaced ? 'Swarm pane opened (0.1.6).' : `Swarm pane not placed (0.1.6): ${r.reason}` }
+    return { text: r.isPlaced ? 'Swarm pane opened (0.1.7).' : `Swarm pane not placed (0.1.7): ${r.reason}` }
   })
 
   on('ui.render', { component: 'Pane' }, async ($, e) => {

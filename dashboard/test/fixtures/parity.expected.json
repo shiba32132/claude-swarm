@@ -2,6 +2,18 @@
   "now": 1800000000000,
   "tasks": [
     {
+      "id": "sg:1799999930000",
+      "status": "interrupted",
+      "agent": "Lead",
+      "waitedMs": null
+    },
+    {
+      "id": "f1",
+      "status": "running",
+      "agent": "Tester",
+      "waitedMs": null
+    },
+    {
       "id": "q:tq3",
       "status": "queued",
       "agent": "",

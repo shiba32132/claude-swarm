@@ -47,15 +47,16 @@ test('agents and tasks come from the event log, on terminal and desktop', async 
   }
 })
 
-const engine = (on: any, log = LOG) => {
+const engine = (on: any, log = LOG, remote = { text: '', mtimeMs: 0 }) => {
+  const file = (p: string) => (p.endsWith('remote-events.jsonl') ? remote : { text: log, mtimeMs: 1 })
   on('command.register', () => ({ value: { command: 'swarm-board' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
   on('clock.now', () => ({ value: NOW }))
   on('clock.every', () => ({ value: undefined }))
   on('env.get', (_: unknown, e: any) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
-  on('fs.stat', () => ({ value: { size: log.length, mtimeMs: 1, kind: 'file', isLink: false } }))
-  on('fs.read', () => ({ value: log }))
+  on('fs.stat', (_: unknown, e: any) => ({ value: { size: file(e.path).text.length, mtimeMs: file(e.path).mtimeMs, kind: 'file', isLink: false } }))
+  on('fs.read', (_: unknown, e: any) => ({ value: file(e.path).text }))
   // Stands for the engine's own drawing of a row the mod passes on.
   on('ui.render', ($: any, e: any) => {
     const { Text } = $.ui.resolve(e)
@@ -195,4 +196,39 @@ test('build() replays the shared fixture like dashboard/lib.js', async () => {
   expect(tasks.map(t => ({ id: t.id, status: t.status, agent: t.agent, waitedMs: t.waitedMs ?? null }))).toEqual(expected.tasks)
   // every interrupted task is closed
   expect(tasks.filter(t => t.status === 'interrupted' && t.end == null)).toEqual([])
+})
+
+// Another machine's events (copied by dashboard/sync.js) join the board while their copy is fresh.
+const REMOTE = [
+  { ts: NOW - 20_000, ev: 'lead_start', sid: 'r1', cwd: '/w/far', type: 'lead', prompt: 'Far lead', user: 'dev', host: 'vm-b', cpid: 77 },
+  { ts: NOW - 15_000, ev: 'agent_start', sid: 'r1', cwd: '/w/far', aid: 'f1', type: 'coder', host: 'vm-b', cpid: 77 },
+  { ts: NOW - 15_000, ev: 'agent_start', sid: 'r1', cwd: '/w/far', aid: 'f1', type: 'coder', host: 'vm-b', cpid: 77 }, // two syncs appended it
+  { ts: NOW - 12_000, ev: 'queued', sid: 'r2', cwd: '/w/far', tuid: 'fq', type: 'tester', desc: 'Gone waiter', host: 'vm-b', pid: 88 },
+  { ts: NOW - 11_000, ev: 'proc_gone', host: 'vm-b', pids: [88] },
+].map(e => JSON.stringify(e)).join('\n') + '\n'
+
+const twoFiles = (on: any, mtimeMs: number) => engine(on, LOG, { text: REMOTE, mtimeMs })
+
+test('other machines: a fresh copy is merged and deduped, their dead pids end their tasks', async ($, on) => {
+  twoFiles(on, NOW - 5_000)
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(pane('desktop'))
+  expect((await ui.find({ type: 'Text', text: /\d busy/ }))?.text).toContain('4/9 busy · 5 running') // Lead (2 leads), Coder 1 (far), Coder 2, Coder 3
+  expect((await ui.find({ type: 'Text', text: /today/ }))?.text).toContain('today 7 tasks') // 4 local + far lead, far coder, gone waiter
+  await ui.press({ key: 'tab-tasks' })
+  await ui.press({ key: 'task-f1' })
+  // running on Coder 1: pid 77 is vm-b's, never checked here
+  expect((await ui.find({ type: 'Text', text: /RUNNING/ }))?.text).toContain('● RUNNING  Coder 1 (coder)')
+  await ui.press({ key: 'back' })
+  await ui.press({ key: 'task-q:fq' })
+  expect((await ui.find({ type: 'Text', text: /INTERRUPTED/ }))?.text).toContain('● INTERRUPTED  — (tester)') // vm-b reported pid 88 gone
+  await ui.unmount()
+})
+
+test('other machines: a stale copy (sync stopped) is ignored', async ($, on) => {
+  twoFiles(on, NOW - 10 * 60_000)
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(pane('desktop'))
+  expect((await ui.find({ type: 'Text', text: /today/ }))?.text).toContain('today 4 tasks')
+  await ui.unmount()
 })
