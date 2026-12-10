@@ -43,6 +43,7 @@ function queueState(type, events, now, { cap = 0, alive = () => true, maxWaitMs,
   const gone = (e) => e.ts < (lastEnd.get(e.sid) || 0) || !alive(e.cpid, e);
   const seenQueued = new Set();
   const running = new Map(); // aid -> agent_start
+  const started = new Set(); // aids seen starting
   const pending = new Map(); // sid -> [dispatch]
   const settled = new Set(); // tuids that got a dispatch or queue_timeout
   const queued = [];
@@ -52,8 +53,13 @@ function queueState(type, events, now, { cap = 0, alive = () => true, maxWaitMs,
     if (e.ev === 'dispatch') {
       if (!pending.has(e.sid)) pending.set(e.sid, []);
       pending.get(e.sid).push(e);
+    } else if (e.ev === 'denied') { // refused by the permission check after its dispatch: frees that reservation
+      const q = pending.get(e.sid);
+      if (q) pending.set(e.sid, q.filter((d) => d.tuid !== e.tuid));
     } else if (e.ev === 'agent_start') {
-      takeDispatch(pending.get(e.sid), e.ts);
+      // an agent resumed after its stop (SendMessage, its background work finished) has no dispatch of its own:
+      // it counts as running again, but must not take the reservation of another call
+      if (!started.has(e.aid)) { started.add(e.aid); takeDispatch(pending.get(e.sid), e.ts); }
       running.set(e.aid, e);
     } else if (e.ev === 'agent_stop') running.delete(e.aid);
     else if (e.ev === 'queued' && e.tuid && !seenQueued.has(e.tuid)) { seenQueued.add(e.tuid); queued.push(e); }

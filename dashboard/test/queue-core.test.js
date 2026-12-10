@@ -57,3 +57,23 @@ test('queueState: staleMs may depend on the event (shorter limit for other machi
   assert.equal(core.queueState('tester', evs, 3e3, { cap: 1, maxWaitMs: 1, staleMs: (e) => (e.host === 'A' ? 1e4 : 2e3) }).busy, 0);
   assert.match(core.denyMessage(2, 'x:coder-lite', 125e3), /^Swarm queue: all 2 coder-lite agents are busy; waited 2 min\./);
 });
+
+test('queueState: a dispatch the permission check denied (PermissionDenied) frees its reservation at once', () => {
+  const evs = [{ ts: 0, ev: 'dispatch', sid: 's1', tuid: 'td', type: 'coder' }];
+  assert.equal(core.queueState('coder', evs, 10, { cap: 1, maxWaitMs: 1 }).busy, 1);
+  evs.push({ ts: 5, ev: 'denied', sid: 's1', tuid: 'td', type: 'coder' });
+  assert.equal(core.queueState('coder', evs, 10, { cap: 1, maxWaitMs: 1 }).busy, 0);
+});
+
+test('queueState: an agent resumed after its stop counts again, without taking another call\'s reservation', () => {
+  const evs = [
+    { ts: 0, ev: 'dispatch', sid: 's1', tuid: 't1', type: 'coder' },
+    { ts: 1, ev: 'agent_start', sid: 's1', aid: 'a1', type: 'coder' },
+    { ts: 2, ev: 'agent_stop', sid: 's1', aid: 'a1', type: 'coder' }, // its background shell still runs
+    { ts: 3, ev: 'dispatch', sid: 's1', tuid: 't2', type: 'coder' }, // slot granted to a new call
+    { ts: 4, ev: 'agent_start', sid: 's1', aid: 'a1', type: 'coder' }, // a1 wakes up by itself: no dispatch
+  ];
+  assert.equal(core.queueState('coder', evs, 10, { cap: 1, maxWaitMs: 1 }).busy, 2);
+  evs.push({ ts: 5, ev: 'agent_start', sid: 's1', aid: 'a2', type: 'coder' });
+  assert.equal(core.queueState('coder', evs, 10, { cap: 1, maxWaitMs: 1 }).busy, 2);
+});

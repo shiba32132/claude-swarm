@@ -126,6 +126,7 @@ set('SessionStart', null, managed, withReminder); // the reminder only resets it
 if (BOARD) {
   ['Stop', 'SubagentStart', 'SubagentStop', 'SessionEnd'].forEach((e) => set(e, null, ['hook.js'], [['hook.js', 10]]));
   set('PreToolUse', 'Agent|Task', ['hook.js'], [['hook.js', 1900]]); // may wait in the swarm queue (SWARM_QUEUE_MAX_WAIT_S, default 1800)
+  set('PermissionDenied', 'Agent|Task', ['hook.js'], [['hook.js', 10]]); // PreToolUse ran before the denial: free its slot
 }
 set('PreToolUse', 'Read', ['read-guard.js'], READ_GUARD ? [['read-guard.js', 10]] : []); // always managed so --no-read-guard removes it
 if (!Object.keys(s.hooks).length) delete s.hooks;

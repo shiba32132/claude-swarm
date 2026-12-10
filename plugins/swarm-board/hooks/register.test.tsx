@@ -232,3 +232,36 @@ test('other machines: a stale copy (sync stopped) is ignored', async ($, on) => 
   expect((await ui.find({ type: 'Text', text: /today/ }))?.text).toContain('today 4 tasks')
   await ui.unmount()
 })
+
+test('build(): a dispatch the permission check denied is never paired with a later agent_start', async () => {
+  const { tasks } = build([
+    { ts: 1, ev: 'dispatch', sid: 's1', tuid: 'td', type: 'coder', desc: 'denied call' },
+    { ts: 2, ev: 'denied', sid: 's1', tuid: 'td', type: 'coder' },
+    { ts: 3, ev: 'dispatch', sid: 's1', tuid: 'tr', type: 'coder', desc: 'real call' },
+    { ts: 4, ev: 'agent_start', sid: 's1', aid: 'a1', type: 'coder' },
+  ], 10)
+  expect(tasks.map(t => t.desc)).toEqual(['real call'])
+})
+
+// The Lead row's model is this pane's session's, never another session's (or machine's) newest.
+const LEADS = [
+  { ts: NOW - 50_000, ev: 'lead_start', sid: 'mine', cwd: '/w/demo', type: 'lead', prompt: 'mine', user: 'you' },
+  { ts: NOW - 40_000, ev: 'lead_stop', sid: 'mine', model: 'claude-opus-5-5' },
+  { ts: NOW - 30_000, ev: 'lead_start', sid: 'other', cwd: '/w/x', type: 'lead', prompt: 'other', user: 'you', host: 'vm-b' },
+  { ts: NOW - 20_000, ev: 'lead_stop', sid: 'other', model: 'claude-sonnet-5-5', host: 'vm-b' },
+]
+
+test('build(): the Lead row shows the given session\'s model only', async () => {
+  const lead = (sid?: string) => build(LEADS, NOW, undefined, sid).agents.find(a => a.name === 'Lead')?.model
+  expect(lead('mine')).toBe('claude-opus-5-5')
+  expect(lead()).toBe(null)
+})
+
+test('the pane\'s Lead row shows the model of its own session', async ($, on) => {
+  engine(on, LEADS.map(e => JSON.stringify(e)).join('\n') + '\n')
+  on('session.id', () => ({ value: 'mine' }))
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(pane('desktop'))
+  expect((await ui.find({ type: 'Text', text: /^Claude / }))?.text).toBe('Claude Opus 5.5')
+  await ui.unmount()
+})

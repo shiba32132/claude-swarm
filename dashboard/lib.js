@@ -243,8 +243,9 @@ function remoteRequest(cfg, method, p, body, timeoutMs = remoteTimeoutMs()) {
 // Replay the event log into { agents, tasks }. Deterministic given (events, now, roster, opts): task ids are
 // lead `${sid}:${ts}`, worker = agent id, queued `q:<tuid>`, so the pane can replay the same fixture.
 // opts.alive(pid) (default: process liveness) and opts.maxWaitMs (default: maxWaitMs()) are the only
-// inputs from the environment. Events with a `host` come from another machine (allEvents): their pids mean
-// nothing here, they end by the shared queue's proc_gone {host, pids} instead.
+// inputs from the environment. opts.sid: the viewer's session, whose model the Lead row shows (none without).
+// Events with a `host` come from another machine (allEvents): their pids mean nothing here, they end by the
+// shared queue's proc_gone {host, pids} instead.
 function buildState(events = allEvents(), now = Date.now(), R = roster(), opts = {}) {
   const alive = opts.alive || memoAlive();
   const maxWait = opts.maxWaitMs ?? maxWaitMs();
@@ -291,7 +292,7 @@ function buildState(events = allEvents(), now = Date.now(), R = roster(), opts =
       const t = leadOpen.get(e.sid);
       if (t && t.status === 'running') {
         Object.assign(t, { status: 'completed', end: e.ts, cost: e.cost, tokens: e.tokens, model: e.model, result: e.last });
-        if (e.model) lastModel.set('lead', e.model);
+        if (e.model && e.sid === opts.sid) lastModel.set('lead', e.model); // the Lead row: the viewer's own session only
       }
       lastSeen.set('Lead', e.ts);
     } else if (e.ev === 'queued') {
@@ -311,6 +312,9 @@ function buildState(events = allEvents(), now = Date.now(), R = roster(), opts =
       const k = `${e.sid}|${e.type}`;
       if (!dispatchQ.has(k)) dispatchQ.set(k, []);
       dispatchQ.get(k).push(e);
+    } else if (e.ev === 'denied') { // refused by the permission check after its dispatch: never pair it
+      const k = `${e.sid}|${e.type}`;
+      if (dispatchQ.has(k)) dispatchQ.set(k, dispatchQ.get(k).filter((d) => d.tuid !== e.tuid));
     } else if (e.ev === 'agent_start') {
       const prev = byAgentId.get(e.aid);
       if (prev) { Object.assign(prev, { status: 'running', end: null }); lastSeen.set(prev.agent, e.ts); continue; } // resumed via SendMessage: same task (agent_stop cost is cumulative)

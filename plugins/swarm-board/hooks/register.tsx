@@ -83,7 +83,8 @@ function takeDispatch(q: Ev[] | undefined, ts: number): Ev | undefined {
 
 // Same replay as dashboard/lib.js buildState, kept in step with it. Events with a `host` come from another
 // machine and end by the shared queue's proc_gone {host, pids}; the pane checks no pids of its own.
-export function build(events: Ev[], now: number, maxWaitMs = DEFAULT_MAX_WAIT_S * 1000): { agents: SwarmAgent[]; tasks: SwarmTask[] } {
+// sid: this pane's session, whose model the Lead row shows (none without one).
+export function build(events: Ev[], now: number, maxWaitMs = DEFAULT_MAX_WAIT_S * 1000, sid = ''): { agents: SwarmAgent[]; tasks: SwarmTask[] } {
   const tasks: SwarmTask[] = []
   const byAid = new Map<string, SwarmTask>()
   const leadOpen = new Map<string, SwarmTask>()
@@ -123,7 +124,7 @@ export function build(events: Ev[], now: number, maxWaitMs = DEFAULT_MAX_WAIT_S 
       const t = leadOpen.get(e.sid)
       if (t && t.status === 'running') {
         Object.assign(t, { status: 'completed', end: e.ts, cost: e.cost ?? null, model: e.model ?? null, result: e.last, tokens: e.tokens })
-        if (e.model) lastModel.set('lead', e.model)
+        if (e.model && e.sid === sid) lastModel.set('lead', e.model)
       }
       lastSeen.set('Lead', e.ts)
     } else if (e.ev === 'queued') {
@@ -146,6 +147,9 @@ export function build(events: Ev[], now: number, maxWaitMs = DEFAULT_MAX_WAIT_S 
       }
       const k = `${e.sid}|${e.type}`
       queue.set(k, [...(queue.get(k) ?? []), e])
+    } else if (e.ev === 'denied') { // refused by the permission check after its dispatch: never pair it
+      const k = `${e.sid}|${e.type}`
+      queue.set(k, (queue.get(k) ?? []).filter(d => d.tuid !== e.tuid))
     } else if (e.ev === 'agent_start') {
       const prev = byAid.get(e.aid)
       if (prev) { Object.assign(prev, { status: 'running', end: null }); lastSeen.set(prev.agent, e.ts); continue } // resumed via SendMessage: same task (agent_stop cost is cumulative)
@@ -201,6 +205,7 @@ export function build(events: Ev[], now: number, maxWaitMs = DEFAULT_MAX_WAIT_S 
 let logPath = ''
 let remotePath = ''
 let maxWaitMs = 0
+let sessionId = ''
 let seen = ''
 
 // The newest MAX_READ of a JSONL file as events; [] when missing. `fresh` false: ignore it, and so a copy of
@@ -245,6 +250,7 @@ async function refresh($: EngineInterface) {
       remotePath = `${home}/remote-events.jsonl`
       const w = Number((await $.env.get('SWARM_QUEUE_MAX_WAIT_S')) || DEFAULT_MAX_WAIT_S)
       maxWaitMs = (Number.isFinite(w) && w > 0 ? w : DEFAULT_MAX_WAIT_S) * 1000
+      try { sessionId = await $.session.id() } catch { /* unknown: the Lead row shows no model */ }
     }
     const stat = async (p: string) => { try { return await $.fs.stat(p) } catch { return null } }
     const st = await stat(logPath)
@@ -257,7 +263,7 @@ async function refresh($: EngineInterface) {
     }
     seen = key
     const events = mergeEvents(await readLog($, logPath, st), await readLog($, remotePath, rst))
-    const { agents, tasks } = build(events, now, maxWaitMs)
+    const { agents, tasks } = build(events, now, maxWaitMs, sessionId)
     await update($, snapshot, () => ({ agents, tasks, at: now, source: logPath }))
   } catch (err) {
     await update($, snapshot, s => ({ ...s, error: String(err) }))
@@ -277,7 +283,7 @@ export const register: Register = on => {
     const r = await $.ui.open({ id: PANE, title: TITLE })
     await refresh($)
     // 0.1.5: say what the surface answered, so an empty pane can be told apart from an unplaced one
-    return { text: r.isPlaced ? 'Swarm pane opened (0.1.7).' : `Swarm pane not placed (0.1.7): ${r.reason}` }
+    return { text: r.isPlaced ? 'Swarm pane opened (0.1.8).' : `Swarm pane not placed (0.1.8): ${r.reason}` }
   })
 
   on('ui.render', { component: 'Pane' }, async ($, e) => {
