@@ -420,9 +420,13 @@ async function refresh($: EngineInterface) {
   }
 }
 
+// A cloud session's page runs no surface module, so there the shoo icon (a Client) is left out: /swarm-board shoo instead.
+let cloud = false
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
-    await $.command.register({ name: 'swarm-board', description: 'Open the swarm pane: agent status and task history' })
+    cloud = (await $.env.get('CLAUDE_CODE_REMOTE')) === 'true'
+    await $.command.register({ name: 'swarm-board', description: 'Open the swarm pane: agent status and task history; shoo clears the market\'s middle for 20 s', argumentHint: '[shoo]' })
     void $.ui.open({ id: PANE, title: TITLE })
     clearUntil = 0
     await setMode($, 'normal')
@@ -460,7 +464,12 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('command.run', { command: 'swarm-board' }, async $ => {
+  on('command.run', { command: 'swarm-board' }, async ($, e) => {
+    if (e.args.trim() === 'shoo') {
+      await clear($)
+      await settle($, SHOO_MS)
+      return { text: 'The market\'s middle is clear for 20 s.' }
+    }
     const r = await $.ui.open({ id: PANE, title: TITLE })
     await refresh($)
     // 0.1.5: say what the surface answered, so an empty pane can be told apart from an unplaced one
@@ -666,7 +675,7 @@ export const register: Register = on => {
   // On desktop, a small round shoo icon just right of the message box, at its foot: a width-0 cell (no room taken) that
   // stands at the message box's right edge, its float one column into the free gutter. A click clears the market's middle.
   on('ui.render', { component: 'BesidePrompt' }, async ($, e, next) => {
-    if (e.surface !== 'desktop' || e.props.floatColumns < 6) return next(e)
+    if (cloud || e.surface !== 'desktop' || e.props.floatColumns < 6) return next(e)
     const { Box, Client } = $.ui.resolve(e)
     return (
       <Box width={0}>
