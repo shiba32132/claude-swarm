@@ -1,11 +1,15 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, ThemeMessageRule, ThemeSetArgs, Timer } from 'claude-code'
 
-import type { Snapshot, SwarmAgent, SwarmTask, View } from '../types'
+import type { MarketMode, Snapshot, SwarmAgent, SwarmTask, View } from '../types'
+import { makeColors } from './make-colors.js'
+import { DEF } from './palette.js'
+import { SCENE_BACK, SCENE_MS, SCENE_NORMAL, SCENE_OUT } from './scene.js'
 
 // Reads the event log written by the swarm hook (~/.claude/swarm/events.jsonl), plus the other machines'
 // events the shared queue's sync.js copies to remote-events.jsonl, and draws agent status + task history
-// in a pane beside the chat.
+// in a pane beside the chat. It also sets the cho-saigon theme: a pixel-art Saigon market behind the chat,
+// with a stall per agent slot in its top-left corner, standing empty while that agent works.
 
 const PANE = 'swarm-board'
 const TITLE = 'Swarm'
@@ -21,6 +25,11 @@ const snapshot = atom({ plugin: 'swarm-board', key: 'snapshot' } as const,
   { agents: [], tasks: [], at: 0, source: '' } as Snapshot, { shape: 'snapshot-1' })
 const view = atom({ plugin: 'swarm-board', key: 'view' } as const,
   { tab: 'agents', filter: '', page: 0, open: null } as View, { shape: 'view-1' })
+// The busy slots for the agent market, or null with no swarm log. Kept apart from the snapshot, which ticks
+// every POLL_MS, so the backdrop redraws only when a slot turns busy or idle.
+const market = atom({ plugin: 'swarm-board', key: 'market' } as const, null as string[] | null, { shape: 'market-1' })
+// What the market crowd is doing: going about its day, clearing the middle for the chat, or coming back.
+const mode = atom({ plugin: 'swarm-board', key: 'mode' } as const, 'normal' as MarketMode, { shape: 'mode-1' })
 
 // Same roster as dashboard/lib.js DEFAULT_ROSTER (the pane uses its own icons).
 type Roster = { type: string; slots: string[]; capacity: number; icon: string; color: string }
@@ -202,6 +211,164 @@ export function build(events: Ev[], now: number, maxWaitMs = DEFAULT_MAX_WAIT_S 
   return { agents, tasks }
 }
 
+// ---------- the agent market: one stall per roster slot, in the scene's pixel style and palette ----------
+const INK = '#2a1c14'
+const CELL_W = 46
+const CELL_H = 35
+const MARKET_W = 3 * CELL_W + 4
+const MARKET_H = 3 * CELL_H + 4
+const MARKET_SCALE = 1.5 // CSS pixels per unit
+// A seller in a conical hat (h, brim H), face s, eyes k, shirt t (the slot's roster color); '.' is empty.
+const SELLER = ['...hh...', '..hhhh..', '.hhhhhh.', 'HHHHHHHH', '..kssk..', '..ssss..', '.tttttt.', 'tttttttt']
+const SELLER_COLORS: Record<string, string> = { h: '#ead48e', H: '#b8994d', s: '#e2a676', k: INK }
+const GOODS = ['#f2a33a', '#5aa84a', '#c8322c', '#e8c23a']
+
+// The market as a nested <svg> for the scene's top-left corner: one path per color, and for each busy slot
+// a stall with no seller, its goods under a cloth.
+export function marketSvg(busy: readonly string[]): string {
+  const paths = new Map<string, string>()
+  const px = (color: string, x: number, y: number, w: number, h: number) =>
+    paths.set(color, (paths.get(color) ?? '') + `M${x} ${y}h${w}v${h}h${-w}z`)
+  let labels = ''
+  px(INK, 0, 0, MARKET_W, MARKET_H)
+  px('#e6d7b6', 1, 1, MARKET_W - 2, MARKET_H - 2)
+  ROSTER.flatMap(r => r.slots.map(name => ({ name, color: r.color }))).forEach(({ name, color }, i) => {
+    const x = 2 + (i % 3) * CELL_W
+    const y = 2 + Math.floor(i / 3) * CELL_H
+    px(INK, x + 1, y + 1, 44, 8) // awning, striped in the slot's color
+    for (let j = 0; j < 7; j++) px(j % 2 ? '#f2efe6' : color, x + 2 + j * 6, y + 2, 6, 6)
+    px('#7a4a24', x + 3, y + 9, 1, 10)
+    px('#7a4a24', x + 42, y + 9, 1, 10)
+    if (busy.includes(name)) {
+      px('#9aa3a8', x + 5, y + 16, 36, 3) // the goods under a cloth: the seller is away
+      px('#c9d6dc', x + 6, y + 16, 34, 2)
+    } else {
+      SELLER.forEach((row, dy) => [...row].forEach((c, dx) => {
+        if (c !== '.') px(c === 't' ? color : SELLER_COLORS[c]!, x + 19 + dx, y + 11 + dy, 1, 1)
+      }))
+      GOODS.forEach((g, j) => px(g, x + [6, 11, 30, 35][j]!, y + 17, 3, 2))
+    }
+    px(INK, x + 2, y + 19, 42, 7) // counter
+    px('#b07a3c', x + 3, y + 20, 40, 5)
+    px('#d8a24a', x + 3, y + 20, 40, 1)
+    px(INK, x + 2, y + 27, 42, 7) // name plate
+    px('#f2efe6', x + 3, y + 28, 40, 5)
+    labels += `<text x="${x + 23}" y="${y + 32.2}">${name}</text>`
+  })
+  return `<svg x="0" y="0" viewBox="0 0 ${MARKET_W} ${MARKET_H}" ` +
+    `width="${MARKET_W * MARKET_SCALE}" height="${MARKET_H * MARKET_SCALE}" shape-rendering="crispEdges">` +
+    [...paths].map(([c, d]) => `<path fill="${c}" d="${d}"/>`).join('') +
+    `<g font-family="monospace" font-size="5" font-weight="bold" text-anchor="middle" fill="${INK}">${labels}</g></svg>`
+}
+
+// ---------- the cho-saigon look ----------
+// Warm market daylight, and a lantern-lit night market in dark mode.
+const made = makeColors(DEF)
+// The person's bubble: mango by day, a lantern-lit brown at night (makeColors doesn't take these four).
+const colors = {
+  ...made.theme,
+  inputs: {
+    light: { ...made.theme.inputs.light, 'bg-user-message': '#f7d98b', 'text-user-message': '#2a1c14' },
+    dark: { ...made.theme.inputs.dark, 'bg-user-message': '#3d3226', 'text-user-message': '#f3ead8' },
+  },
+} as const
+
+// The person's message as a calico cat: a rounded bubble with an orange-patched ear and a
+// black-patched ear on top and a curled tail at the bottom right. Cut in nine (`slice`: top, right,
+// bottom, left), the ears sit in the top corners and the tail in the bottom-right one, so they draw
+// once whatever the message's size; the outline is in the words' color so it shows in both modes.
+const BODY = 'M14 22H110A12 12 0 0 1 122 34V94A12 12 0 0 1 110 106H14A12 12 0 0 1 2 94V34A12 12 0 0 1 14 22Z'
+const EARS = 'M6 24L10 2L28 22ZM118 24L114 2L96 22Z'
+const TAIL = 'M120 100C131 100 137 94 137 84C137 78 132 76 128 78C131 82 131 92 120 92Z'
+const CAT_BUBBLE: ThemeMessageRule = {
+  backgroundColor: 'bg-user-message',
+  color: 'text-user-message',
+  paddingTop: 32,
+  paddingBottom: 14,
+  paddingLeft: 16,
+  paddingRight: 34,
+  shadow: { x: 3, y: 3, blur: 0, color: '#2a1c1455' },
+  fill: {
+    vector: {
+      viewBox: [140, 110],
+      slice: [36, 44, 34, 30],
+      paths: [
+        { d: EARS, color: '#f6f1e6' },
+        { d: 'M6 24L10 2L15 13L12 24Z', color: '#e07a2a' }, // orange patch
+        { d: 'M118 24L114 2L109 13L112 24Z', color: '#2a1c14' }, // black patch
+        { d: 'M11 21L12 10L22 21ZM113 21L112 10L102 21Z', color: '#f4b6c8' }, // inner ears
+        { d: TAIL, color: '#f6f1e6' },
+        { d: 'M137 84C137 78 132 76 128 78C129.5 80 130.5 82 130.8 84Z', color: '#e07a2a' }, // tail tip
+        { d: BODY, color: 'bg-user-message' },
+        { d: BODY + EARS + TAIL, strokeWidth: 2, color: 'text-user-message' },
+      ],
+    },
+  },
+}
+
+const SCENE = 'cho-saigon'
+const BASE: ThemeSetArgs = {
+  colors,
+  // Keep the scene sharp and visible everywhere, sidebar included: clear glass, no blur.
+  backdrop: { scene: SCENE, glass: { blur: 0, opacity: 0 } },
+}
+const LOOK: ThemeSetArgs = {
+  ...BASE,
+  style: {
+    Heading: { fontFamily: ['mono'], fontWeight: 'bold' },
+    UserMessage: CAT_BUBBLE,
+    // Claude's words sit straight on the market: the crowd steps aside while they appear.
+    ToolUse: { fontFamily: ['mono'], radius: 0, paddingX: 8 },
+  },
+}
+
+const SCENES: Record<MarketMode, string> = { normal: SCENE_NORMAL, out: SCENE_OUT, back: SCENE_BACK }
+const ALT: Record<MarketMode, string> = {
+  normal: 'A pixel-art Saigon market seen from above: stalls, shoppers haggling, a dog chasing a man, a kid begging for candy',
+  out: 'The market crowd steps aside to the edges to leave the middle clear',
+  back: 'The market crowd walks back into the middle',
+}
+
+// The whole backdrop as one SVG: the scene, with the agent market spliced into its top-left corner.
+export function backdrop(shown: MarketMode, busy: readonly string[] | null) {
+  const scene = SCENES[shown]
+  const source = busy ? scene.slice(0, scene.lastIndexOf('</svg>')) + marketSvg(busy) + '</svg>' : scene
+  const alt = ALT[shown] + (busy ? '; in the top-left corner a stall for each of the swarm\'s agents, empty while it works' : '')
+  return { source, alt }
+}
+
+// How long the middle stays clear after the last text appears, and after the shoo button.
+const QUIET_MS = 10_000
+const SHOO_MS = 20_000
+// The module's own timer (a reload starts it over, which is harmless: the next text re-arms it).
+let timer: Timer | undefined
+// When the middle may fill again: the later of the last text's quiet spell and the last shoo.
+let clearUntil = 0
+
+const setMode = ($: EngineInterface, value: MarketMode) => update($, mode, () => value)
+
+// Text is appearing: clear the middle (once) and hold it clear.
+async function clear($: EngineInterface) {
+  timer?.cancel()
+  timer = undefined
+  if ((await read($, mode)) !== 'out') await setMode($, 'out')
+}
+
+// No new text: after a quiet spell (or what is left of a shoo) everyone walks back, then the day goes on.
+async function settle($: EngineInterface, ms = QUIET_MS) {
+  const now = await $.clock.now()
+  clearUntil = Math.max(clearUntil, now + ms)
+  timer?.cancel()
+  timer = $.clock.after(clearUntil - now, () => {
+    void setMode($, 'back')
+    timer = $.clock.after(SCENE_MS + 300, () => void setMode($, 'normal'))
+  })
+}
+
+// For /swarm-board: whether the message styles took, and what the last Backdrop render drew.
+let styles = 'not set'
+let backdropSeen = ''
+
 let logPath = ''
 let remotePath = ''
 let maxWaitMs = 0
@@ -265,6 +432,9 @@ async function refresh($: EngineInterface) {
     const events = mergeEvents(await readLog($, logPath, st), await readLog($, remotePath, rst))
     const { agents, tasks } = build(events, now, maxWaitMs, sessionId)
     await update($, snapshot, () => ({ agents, tasks, at: now, source: logPath }))
+    // Store who is busy only when that changes, so the backdrop redraws only then.
+    const busy = st || rst ? agents.filter(a => a.status === 'busy').map(a => a.name) : null
+    if (JSON.stringify(busy) !== JSON.stringify(await read($, market))) await update($, market, () => busy)
   } catch (err) {
     await update($, snapshot, s => ({ ...s, error: String(err) }))
   }
@@ -274,8 +444,39 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'swarm-board', description: 'Open the swarm pane: agent status and task history' })
     void $.ui.open({ id: PANE, title: TITLE })
+    clearUntil = 0
+    await setMode($, 'normal')
+    const unpainted = made.problems.find(line => line.startsWith("Desktop won't paint"))
+    if (unpainted !== undefined) $.ui.toast(unpainted)
+    // An older build may not take `style`: keep the colors and the scene. No theme at all leaves the board working.
+    try {
+      await $.theme.set(LOOK)
+      styles = 'on'
+    } catch (err) {
+      styles = `off (${String(err)})`
+      try { await $.theme.set(BASE) } catch (err2) { styles = `off, no theme (${String(err2)})` }
+    }
     await refresh($)
     $.clock.every(POLL_MS, () => { void refresh($) })
+    return next(e)
+  })
+
+  // Text is appearing: the crowd clears the middle. Never in the way: if that fails, the prompt goes on.
+  on('prompt.submit', async ($, e, next) => {
+    await clear($)
+    await settle($)
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('tool.call', async ($, e, next) => {
+    await clear($)
+    await settle($)
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('turn.complete', async ($, e, next) => {
+    await clear($)
+    await settle($)
     return next(e)
   })
 
@@ -283,7 +484,10 @@ export const register: Register = on => {
     const r = await $.ui.open({ id: PANE, title: TITLE })
     await refresh($)
     // 0.1.5: say what the surface answered, so an empty pane can be told apart from an unplaced one
-    return { text: r.isPlaced ? 'Swarm pane opened (0.1.12).' : `Swarm pane not placed (0.1.12): ${r.reason}` }
+    const busy = await read($, market)
+    const theme = `market: ${busy ? `${busy.length} busy` : 'no swarm log'}; backdrop: ${backdropSeen || 'never drawn here'}; ` +
+      `message styles: ${styles}`
+    return { text: r.isPlaced ? `Swarm pane opened (0.2.0). ${theme}` : `Swarm pane not placed (0.2.0): ${r.reason}. ${theme}` }
   })
 
   on('ui.render', { component: 'Pane' }, async ($, e) => {
@@ -445,17 +649,29 @@ export const register: Register = on => {
     )
   })
 
+  // The cho-saigon scene with the agent market, as one interactive Svg: one frame keeps the animation smooth.
+  // Another theme's backdrop, and surfaces that draw no scene, are passed on.
+  on('ui.render', { component: 'Backdrop' }, async ($, e, next) => {
+    if ((e.surface !== 'desktop' && e.surface !== 'mobile') || e.props.scene !== SCENE) return next(e)
+    const { Svg } = $.ui.resolve(e)
+    const { source, alt } = backdrop(await read($, mode), await read($, market))
+    backdropSeen = `${e.surface}, scene ${e.props.scene}, ${source.length} chars`
+    return <Svg source={source} alt={alt} isInteractive />
+  })
+
   // Neither Spinner nor ToolProgress carries the "N subagents working" text,
-  // so running swarm agents get a dim band above the prompt instead.
+  // so running swarm agents get a dim band above the prompt instead. On desktop and mobile the band
+  // also holds a faint button that shoos the market crowd from the middle for a while.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
     const snap = await read($, snapshot)
     const running = snap.tasks.filter(t => t.status === 'running' && t.type !== 'lead').slice(0, 3)
     // Oldest waiter first: it is next in line for a slot.
     const queued = snap.tasks.filter(t => t.status === 'queued').sort((a, b) => a.start - b.start)
-    if (!running.length && !queued.length) return next(e)
+    const shoo = e.surface === 'desktop' || e.surface === 'mobile'
+    if (!running.length && !queued.length && !shoo) return next(e)
     const now = snap.at || Date.now()
-    const { Box, Text } = $.ui.resolve(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
     return (
       <Box flexDirection="column">
         {running.map(t => (
@@ -465,6 +681,7 @@ export const register: Register = on => {
           <Box key={t.id}><Text dimColor wrap="truncate-end">◌ Waiting for a {typeLabel(t.type)} · {firstLine(t.desc)} · {dur(now - t.start)}</Text></Box>
         ))}
         {queued.length > 2 ? <Box key="more"><Text dimColor>+{queued.length - 2} more</Text></Box> : null}
+        {shoo ? <Button key="shoo" label="shoo" plain dimColor onPress={async () => { await clear($); await settle($, SHOO_MS) }} /> : null}
       </Box>
     )
   })

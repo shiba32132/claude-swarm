@@ -11,10 +11,13 @@ export type SwarmAgent = {
   tasks: number; cost: number; lastUpdated: number | null
 }
 export type Snapshot = { agents: SwarmAgent[]; tasks: SwarmTask[]; at: number; source: string; error?: string }
+// What the market crowd is doing: going about its day, clearing the middle for the chat, or coming back.
+export type MarketMode = 'normal' | 'out' | 'back'
 export type View = { tab: 'agents' | 'tasks'; filter: string; page: number; open: string | null }
 
 declare module 'claude-code' {
   interface PluginState {
-    'swarm-board': { snapshot: Shaped<Snapshot>; view: Shaped<View> }
+    // market: the busy slots for the agent market on the backdrop; null with no swarm log
+    'swarm-board': { snapshot: Shaped<Snapshot>; view: Shaped<View>; market: Shaped<string[] | null>; mode: Shaped<MarketMode> }
   }
 }
