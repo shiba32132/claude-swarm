@@ -467,7 +467,7 @@ export const register: Register = on => {
     const busy = await read($, market)
     const theme = `market: ${busy ? `${busy.length} busy` : 'no swarm log'}; backdrop: ${backdropSeen || 'never drawn here'}; ` +
       `message styles: ${styles}`
-    return { text: r.isPlaced ? `Swarm pane opened (0.2.0). ${theme}` : `Swarm pane not placed (0.2.0): ${r.reason}. ${theme}` }
+    return { text: r.isPlaced ? `Swarm pane opened (0.2.1). ${theme}` : `Swarm pane not placed (0.2.1): ${r.reason}. ${theme}` }
   })
 
   on('ui.render', { component: 'Pane' }, async ($, e) => {
@@ -640,18 +640,16 @@ export const register: Register = on => {
   })
 
   // Neither Spinner nor ToolProgress carries the "N subagents working" text,
-  // so running swarm agents get a dim band above the prompt instead. On desktop and mobile the band
-  // also holds a faint button that shoos the market crowd from the middle for a while.
+  // so running swarm agents get a dim band above the prompt instead.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
     const snap = await read($, snapshot)
     const running = snap.tasks.filter(t => t.status === 'running' && t.type !== 'lead').slice(0, 3)
     // Oldest waiter first: it is next in line for a slot.
     const queued = snap.tasks.filter(t => t.status === 'queued').sort((a, b) => a.start - b.start)
-    const shoo = e.surface === 'desktop' || e.surface === 'mobile'
-    if (!running.length && !queued.length && !shoo) return next(e)
+    if (!running.length && !queued.length) return next(e)
     const now = snap.at || Date.now()
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const { Box, Text } = $.ui.resolve(e)
     return (
       <Box flexDirection="column">
         {running.map(t => (
@@ -661,8 +659,27 @@ export const register: Register = on => {
           <Box key={t.id}><Text dimColor wrap="truncate-end">◌ Waiting for a {typeLabel(t.type)} · {firstLine(t.desc)} · {dur(now - t.start)}</Text></Box>
         ))}
         {queued.length > 2 ? <Box key="more"><Text dimColor>+{queued.length - 2} more</Text></Box> : null}
-        {shoo ? <Button key="shoo" label="shoo" plain dimColor onPress={async () => { await clear($); await settle($, SHOO_MS) }} /> : null}
       </Box>
     )
+  })
+
+  // On desktop, a small round shoo icon in the chat pane's bottom-left corner, left of the message box: a width-0 cell
+  // (no room taken) whose float reaches across the pane. A click clears the market crowd from the middle for a while.
+  on('ui.render', { component: 'BesidePrompt' }, async ($, e, next) => {
+    if (e.surface !== 'desktop' || e.props.floatColumns < 8) return next(e)
+    const { Box, Client } = $.ui.resolve(e)
+    return (
+      <Box width={0}>
+        <Box position="absolute" right={e.props.floatColumns - 4} bottom={0}>
+          <Client key="shoo" module="./shoo.tsx" />
+        </Box>
+      </Box>
+    )
+  })
+  on('ui.message', async ($, e, next) => {
+    if (e.element !== 'shoo' || e.data !== 'shoo') return next(e)
+    await clear($)
+    await settle($, SHOO_MS)
+    return {}
   })
 }
