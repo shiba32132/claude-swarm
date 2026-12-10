@@ -112,6 +112,10 @@ không bao giờ phải xếp hàng. Công suất lấy từ roster (`slots` × 
 - `SWARM_QUEUE_MAX_WAIT_S` (mặc định 1800): chờ quá thời gian này thì task bị từ chối, kèm lý do. Hook PreToolUse
   có timeout 1900 giây nên giá trị bị chặn ở tối đa 1850 giây.
 - `SWARM_QUEUE_POLL_MS` (mặc định 2000): bao lâu kiểm tra lại một lần.
+- Chỗ được cấp giữ tối đa 60 giây chờ agent khởi động. Nếu lời gọi Agent bị bước kiểm tra quyền từ chối sau khi đã được
+  cấp chỗ, hook `PermissionDenied` ghi `denied` và trả chỗ ngay, task đó không hiện trên bảng.
+- Phiên được resume (`--resume`/`--continue`) là tiến trình mới: agent của tiến trình cũ được tính là đã dừng, không giữ chỗ.
+  Agent được gọi tiếp bằng SendMessage vẫn là task cũ (chi phí cộng dồn), không lấy chỗ của một lời gọi khác.
 
 ### Hàng đợi chung cho mọi máy (Cloudflare)
 
@@ -150,7 +154,7 @@ chỉ ghi url (`--queue-url` không kèm token), còn token đặt làm network 
 ## Tự cập nhật
 
 Installer ghi lại thư mục repo đã chạy nó (`~/.claude/swarm/source.json`, kèm các tuỳ chọn đã dùng). Khi mở một session,
-swarm tự kéo bản mới (`git pull --ff-only`) tối đa mỗi 6 giờ, chạy ngầm, không làm chậm session; nếu có bản mới thì chạy
+swarm tự kéo bản mới (`git pull --ff-only`) tối đa mỗi 15 phút, chạy ngầm, không làm chậm session; nếu có bản mới thì chạy
 lại `install.js` với đúng các tuỳ chọn cũ. Bản mới có hiệu lực từ các session mở **sau** lần cập nhật (hook và agent được
 nạp lúc session bắt đầu).
 - Tắt: đặt biến môi trường `SWARM_AUTO_UPDATE=0`.
@@ -163,11 +167,12 @@ Mỗi phiên cloud (claude.ai/code trên web hoặc iPhone) chạy trong contain
 một lần vào Setup script của môi trường cloud (menu môi trường → Edit → Setup script):
 
 ```bash
-if [ ! -d /tmp/claude-swarm ]; then git clone -q --depth 1 https://github.com/shiba32132/claude-swarm.git /tmp/claude-swarm || true; fi
+if [ ! -d /tmp/claude-swarm ]; then git clone -q --depth 1 https://github.com/shiba32132/claude-swarm.git /tmp/claude-swarm || true
+else git -C /tmp/claude-swarm pull -q --ff-only || true; fi
 if [ -f /tmp/claude-swarm/install.js ]; then SWARM_SKIP_PLUGIN=1 node /tmp/claude-swarm/install.js || true; fi
 ```
 
-Script không bao giờ làm hỏng phiên: nếu không tải được repo, phiên vẫn chạy, chỉ là không có swarm.
+Container được dùng lại thì kéo bản mới (`git pull --ff-only`). Script không bao giờ làm hỏng phiên: nếu không tải được repo, phiên vẫn chạy, chỉ là không có swarm.
 
 ## Kiểm tra mạng công ty
 
@@ -182,6 +187,13 @@ Dùng `HTTPS_PROXY` nếu có. Trên Windows: `%LOCALAPPDATA%\nodejs\node.exe ne
 - Windows: `node install.js` không cần bash và đã chạy trên Windows thật (không quyền admin, Node ở `%LOCALAPPDATA%\nodejs`). Hook
   được ghi bằng đường dẫn đầy đủ tới `node.exe`, không bọc ngoặc kép (app chạy hook qua `cmd /c`, vốn bỏ mất ngoặc kép).
   App desktop cài pane từ bản sao `~/.claude/swarm/marketplace`; bản đó chỉ đổi khi `install.js` chạy lại (tay hoặc tự cập nhật).
+- Hàng đợi chưa giữ chỗ khi agent đã trả lời xong nhưng task chạy nền (`run_in_background`) của nó vẫn chạy: SubagentStop
+  không cho biết task nền thuộc agent nào.
+- Từ chối trong hộp thoại xin quyền của chính bạn có thể không kích hoạt `PermissionDenied`; khi đó chỗ được trả sau 60 giây.
+- Bảng chung (`sync.js`): mỗi máy đang hoạt động gửi khoảng 8.600 request/ngày (10 giây một lần), cộng các lần hỏi lại
+  `/admit` khi đang chờ. Gói miễn phí của Durable Objects cho 100.000 request/ngày, đủ cho khoảng 10 máy chạy liên tục;
+  nhiều máy hơn thì tăng `SWARM_SYNC_MS`. Bảng của máy khác trễ tối đa một chu kỳ sync; trên web dashboard dòng Lead hiện
+  model `—` (model của Lead chỉ hiện trong pane, theo đúng phiên đang xem).
 - `--no-default-lead` không tắt lời nhắc Lead: lời nhắc vẫn chạy trừ khi dùng `--no-lead-reminder`. Lời nhắc không áp dụng cho
   phiên khởi động bằng `--agent` khác `lead`.
 
