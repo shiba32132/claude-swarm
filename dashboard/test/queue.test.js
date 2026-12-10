@@ -93,6 +93,21 @@ test('(c) gives up after SWARM_QUEUE_MAX_WAIT_S and denies the call', async () =
   assert.ok(!events(h).some((e) => e.ev === 'dispatch'));
 });
 
+test('a subagent hand-back prompt does not cancel a queued call of the same session', async () => {
+  const h = home();
+  running(h, 'coder', 1);
+  const r = runHook(h, { tuid: 'q1', type: 'coder' });
+  await until(() => events(h).some((e) => e.ev === 'queued'));
+  const hb = spawn(process.execPath, [HOOK], { env: { ...process.env, SWARM_HOME: h, SWARM_DASH_AUTOSTART: '0' } });
+  hb.stdin.end(JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd: '/w',
+    prompt: '<agent-message from="abc">\n[Subagent hand-back] OK' }));
+  await new Promise((res) => hb.on('exit', res));
+  await delay(400);
+  assert.equal(r.exited(), false, 'queued call must keep waiting');
+  assert.equal(events(h).some((e) => e.ev === 'lead_start'), false);
+  r.child.kill();
+});
+
 test('(d) types outside the roster (Explore) never queue', async () => {
   const h = home();
   running(h, 'Explore', 10);
