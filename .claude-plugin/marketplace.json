@@ -2,6 +2,6 @@
   "name": "claude-swarm",
   "owner": { "name": "claude-swarm" },
   "plugins": [
-    { "name": "swarm-board", "source": "./plugins/swarm-board", "version": "0.1.7", "description": "Pane beside the chat: swarm agent status and task history" }
+    { "name": "swarm-board", "source": "./plugins/swarm-board", "version": "0.1.8", "description": "Pane beside the chat: swarm agent status and task history" }
   ]
 }

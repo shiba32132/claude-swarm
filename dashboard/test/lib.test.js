@@ -203,3 +203,26 @@ test('allEvents: merges a fresh copy of other machines\' events (deduped, in ts 
   assert.deepEqual(lib.allEvents(now), lib.readEvents());
   fs.rmSync(lib.REMOTE_EVENTS); fs.rmSync(lib.EVENTS);
 });
+
+test('buildState: a denied dispatch is never paired with a later agent_start', () => {
+  const ev = [
+    { ts: 1, ev: 'dispatch', sid: 's1', tuid: 'td', type: 'coder', desc: 'denied call' },
+    { ts: 2, ev: 'denied', sid: 's1', tuid: 'td', type: 'coder' },
+    { ts: 3, ev: 'dispatch', sid: 's1', tuid: 'tr', type: 'coder', desc: 'real call' },
+    { ts: 4, ev: 'agent_start', sid: 's1', aid: 'a1', type: 'coder' },
+  ];
+  const s = lib.buildState(ev, 10, R, { alive: () => true, maxWaitMs: 1000 });
+  assert.deepEqual(s.tasks.map((t) => t.desc), ['real call']);
+});
+
+test('buildState: the Lead row shows the model of the given session only (none without a session)', () => {
+  const ev = [
+    { ts: 1, ev: 'lead_start', sid: 'mine', prompt: 'a' },
+    { ts: 2, ev: 'lead_stop', sid: 'mine', model: 'claude-opus-5-5' },
+    { ts: 3, ev: 'lead_start', sid: 'other', prompt: 'b', host: 'far' },
+    { ts: 4, ev: 'lead_stop', sid: 'other', model: 'claude-sonnet-5-5', host: 'far' },
+  ];
+  const lead = (opts) => lib.buildState(ev, 10, R, { alive: () => true, maxWaitMs: 1000, ...opts }).agents.find((a) => a.name === 'Lead');
+  assert.equal(lead({ sid: 'mine' }).model, 'claude-opus-5-5');
+  assert.equal(lead({}).model, null);
+});

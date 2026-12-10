@@ -284,6 +284,13 @@ async function handle(h, remote = lib.remoteConfig()) {
       }
       break;
     }
+    case 'PermissionDenied': {
+      // PreToolUse (above) already granted this call a slot; the permission check then refused it.
+      if (h.tool_name !== 'Agent' && h.tool_name !== 'Task') break;
+      const i = h.tool_input || {};
+      lib.append({ ev: 'denied', ...base, tuid: h.tool_use_id, type: i.subagent_type || 'general-purpose' });
+      break;
+    }
     case 'SubagentStart':
       lib.append({ ev: 'agent_start', ...base, cpid: claudePid(), aid: h.agent_id, type: h.agent_type });
       break;

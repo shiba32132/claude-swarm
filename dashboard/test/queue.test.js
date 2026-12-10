@@ -228,3 +228,15 @@ test('cpid: records the Claude Code process, skipping the /bin/sh -c wrapper', {
   const e = events(h).find((x) => x.ev === 'agent_start');
   assert.equal(e.cpid, process.pid);
 });
+
+test('PermissionDenied on an Agent call logs `denied`, which frees the slot its dispatch reserved', () => {
+  const h = home();
+  write(h, { ev: 'dispatch', sid: 's1', tuid: 'td', type: 'coder' });
+  const run = (input) => execFileSync(process.execPath, [HOOK], { input: JSON.stringify({ session_id: 's1', cwd: '/w', ...input }),
+    env: { ...process.env, SWARM_HOME: h, SWARM_DASH_AUTOSTART: '0' } });
+  run({ hook_event_name: 'PermissionDenied', tool_name: 'Bash', tool_use_id: 'tb', tool_input: {}, reason: 'no' });
+  run({ hook_event_name: 'PermissionDenied', tool_name: 'Agent', tool_use_id: 'td', tool_input: { subagent_type: 'claude-swarm:coder' }, reason: 'no' });
+  assert.deepEqual(events(h).filter((e) => e.ev === 'denied').map((e) => [e.sid, e.tuid, e.type]), [['s1', 'td', 'claude-swarm:coder']]);
+  const lib = require(LIB);
+  assert.equal(lib.queueState('coder', lib.parseEvents(fs.readFileSync(eventsFile(h), 'utf8'))).busy, 0);
+});
