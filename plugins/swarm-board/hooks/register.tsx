@@ -3,13 +3,16 @@ import type { EngineInterface, Register, ThemeMessageRule, ThemeSetArgs, Timer }
 
 import type { MarketMode, Snapshot, SwarmAgent, SwarmTask, View } from '../types'
 import { makeColors } from './make-colors.js'
-import { DEF } from './palette.js'
+import { DEF, MIL } from './palette.js'
 import { SCENE_BACK, SCENE_MS, SCENE_NORMAL, SCENE_OUT } from './scene.js'
+import * as LAB from './scene-milwaukee-lab.js'
+import * as LAB_SIDEBAR from './scene-milwaukee-lab-sidebar.js'
 
 // Reads the event log written by the swarm hook (~/.claude/swarm/events.jsonl), plus the other machines'
 // events the shared queue's sync.js copies to remote-events.jsonl, and draws agent status + task history
 // in a pane beside the chat. It also sets the cho-saigon theme: a pixel-art Saigon market behind the chat,
-// with a stall per agent slot in its top-left corner, standing empty while that agent works.
+// with a stall per agent slot in its top-left corner, standing empty while that agent works; or milwaukee-lab,
+// a tool test lab whose top-right agent room has a desk per slot, the agent typing there while it works.
 
 const PANE = 'swarm-board'
 const TITLE = 'Swarm'
@@ -243,6 +246,38 @@ export function marketSvg(busy: readonly string[]): string {
     `<g font-family="monospace" font-size="4.8" font-weight="bold" text-anchor="middle" fill="${INK}">${labels}</g></g></svg>`
 }
 
+// ---------- the Milwaukee lab's agent room: a desk per roster slot, top right ----------
+// Drawn like the market, from drawings the milwaukee-lab scene keeps (themes/milwaukee-lab/lab.mjs), but anchored
+// top-right: the room is 150 by 89 units from x 330, y 16, with 50 by 29 desks; below it the hall's snack nook.
+const DESK_W = 50
+const DESK_H = 29
+// where idle agents stand in the nook (room units): five behind the snack table, then four in front of it, from behind
+const NOOK_SPOTS = [[87, 109], [99, 109], [111, 109], [123, 109], [135, 109], [93, 128], [105, 128], [117, 128], [129, 128]]
+
+// A busy agent sits at its desk typing; an idle one has left an empty chair for the snack table, where it eats,
+// drinks and chats. Each slot keeps one look (lw/li/lb by slot), and their bubbles are staggered.
+export function labSvg(busy: readonly string[]): string {
+  let desks = '', plates = '', behind = '', front = ''
+  let idle = 0
+  ROSTER.flatMap(r => r.slots.map(name => ({ name, color: r.color }))).forEach(({ name, color }, i) => {
+    const x = (i % 3) * DESK_W
+    const y = Math.floor(i / 3) * DESK_H
+    const away = busy.includes(name)
+    desks += `<g transform="translate(${x},${y})" style="--u:${color}"><use href="#ldk"/>${away ? `<use href="#lw${i % 4}"/>` : ''}</g>`
+    plates += `<text x="${x + 26.5}" y="${y + 4.9}">${name}</text>`
+    if (away) return
+    const [sx, sy] = NOOK_SPOTS[idle]!
+    const who = `<use x="${sx}" y="${sy}" style="--d:-${(i * 5) % 16}s" href="#${idle < 5 ? 'li' : 'lb'}${i % 4}"/>`
+    if (idle++ < 5) behind += who
+    else front += who
+  })
+  return `<svg viewBox="0 0 480 300" preserveAspectRatio="xMaxYMin slice" width="100%" height="100%"><g transform="translate(330,16)">` +
+    `<path class="lf" d="M0 0h150v89h-150z"/><path class="hl" d="M65 89h85v45h-85z"/>${desks}` +
+    `<path class="wl" d="M0 0h2v89h-2zM0 87h100v2h-100zm112 0h38v2h-38z"/><path fill="#ffffff" d="M14 81h26v5h-26z"/>` +
+    `${behind}<use x="65" y="89" href="#lnk"/>${front}` +
+    `<g font-family="monospace" font-size="4.2" font-weight="bold" text-anchor="middle" fill="${INK}">${plates}<text x="27" y="85">AGENT ROOM</text></g></g></svg>`
+}
+
 // ---------- the cho-saigon look ----------
 // Warm market daylight, and a lantern-lit night market in dark mode.
 const made = makeColors(DEF)
@@ -304,11 +339,58 @@ const LOOK: ThemeSetArgs = {
   },
 }
 
+// ---------- the milwaukee-lab look ----------
+// Concrete greys and Milwaukee red; the person's message is a red block with white words (a deep red at night).
+const milMade = makeColors(MIL)
+const MIL_COLORS: ThemeSetArgs['colors'] = {
+  ...milMade.theme,
+  inputs: {
+    light: { ...milMade.theme.inputs.light, 'bg-user-message': '#db011c', 'text-user-message': '#ffffff' },
+    dark: { ...milMade.theme.inputs.dark, 'bg-user-message': '#6a0c18', 'text-user-message': '#f3ead8' },
+  },
+}
+// both floor plans wear the same look; only the backdrop's scene differs
+const milBase = (scene: string): ThemeSetArgs => ({ colors: MIL_COLORS, backdrop: { scene, glass: { blur: 0, opacity: 0 } } })
+const milLook = (scene: string): ThemeSetArgs => ({
+  ...milBase(scene),
+  style: {
+    Heading: { fontWeight: 'bold' },
+    UserMessage: { backgroundColor: 'bg-user-message', color: 'text-user-message', radius: 2, paddingX: 12, shadow: { x: 3, y: 3, blur: 0, color: '#1c1c1c55' } },
+    ToolUse: { fontFamily: ['mono'], radius: 0, paddingX: 8 },
+  },
+})
+
 // The themes a session can pick (/swarm-board theme, the ▾ picker by the shoo icon). `look` is set, or `base` on an
 // older build that refuses `style`; a theme with no look (none) leaves the app's own look: picking it clears the theme.
-type Theme = { id: string; label: string; aliases: string[]; look?: ThemeSetArgs; base?: ThemeSetArgs }
+// `scene` is what the theme's Backdrop draws: its scene in each mode, their alt texts, and the agents drawn over it.
+type Scene = { modes: Record<MarketMode, string>; alt: Record<MarketMode, string>; agents: (busy: readonly string[]) => string; agentsAlt: string }
+type Theme = { id: string; label: string; aliases: string[]; look?: ThemeSetArgs; base?: ThemeSetArgs; scene?: Scene }
+const SAIGON: Scene = {
+  modes: { normal: SCENE_NORMAL, out: SCENE_OUT, back: SCENE_BACK },
+  alt: {
+    normal: 'A pixel-art Saigon market seen from above: stalls, shoppers haggling, a dog chasing a man, a kid begging for candy',
+    out: 'The market crowd steps aside to the edges to leave the middle clear',
+    back: 'The market crowd walks back into the middle',
+  },
+  agents: marketSvg,
+  agentsAlt: 'in the top-left corner a stall for each of the swarm\'s agents, empty while it works',
+}
+// the lab on either floor plan: even (a closed sidebar) or with the left 97 units left to an open sidebar
+const milScene = (m: { SCENE_NORMAL: string; SCENE_OUT: string; SCENE_BACK: string }): Scene => ({
+  modes: { normal: m.SCENE_NORMAL, out: m.SCENE_OUT, back: m.SCENE_BACK },
+  alt: {
+    normal: 'A pixel-art tool test lab seen from above: rooms for drop, wet, loud, manual and automated tests, battery and torque labs, around a red central hall with café tables',
+    out: 'The lab crew steps aside to the edges to leave the middle clear',
+    back: 'The lab crew walks back into the middle',
+  },
+  agents: labSvg,
+  agentsAlt: 'in the top-right corner a desk for each of the swarm\'s agents, the agent typing there while it works and at the snack table otherwise',
+})
 const THEMES: Theme[] = [
-  { id: 'cho-saigon', label: 'Chợ Sài Gòn', aliases: ['saigon'], look: LOOK, base: BASE },
+  { id: 'cho-saigon', label: 'Chợ Sài Gòn', aliases: ['saigon'], look: LOOK, base: BASE, scene: SAIGON },
+  { id: 'milwaukee-lab', label: 'Milwaukee Lab', aliases: ['milwaukee', 'mil'], look: milLook('milwaukee-lab'), base: milBase('milwaukee-lab'), scene: milScene(LAB) },
+  { id: 'milwaukee-lab-sidebar', label: 'Milwaukee Lab · sidebar', aliases: ['mil-sidebar'], look: milLook('milwaukee-lab-sidebar'),
+    base: milBase('milwaukee-lab-sidebar'), scene: milScene(LAB_SIDEBAR) },
   { id: 'none', label: 'Không theme', aliases: [] },
 ]
 const findTheme = (name: string) => {
@@ -321,18 +403,13 @@ let gutter = 5
 // What the picker (shoo.tsx) is drawn from: a list row is cut to the gutter.
 const pickerProps = (t: Theme) => ({ theme: t.id, cols: gutter, themes: THEMES.map(({ id, label }) => ({ id, label })) })
 
-const SCENES: Record<MarketMode, string> = { normal: SCENE_NORMAL, out: SCENE_OUT, back: SCENE_BACK }
-const ALT: Record<MarketMode, string> = {
-  normal: 'A pixel-art Saigon market seen from above: stalls, shoppers haggling, a dog chasing a man, a kid begging for candy',
-  out: 'The market crowd steps aside to the edges to leave the middle clear',
-  back: 'The market crowd walks back into the middle',
-}
-
-// The whole backdrop as one SVG: the scene, with the agent market spliced into its top-left corner.
-export function backdrop(shown: MarketMode, busy: readonly string[] | null) {
-  const scene = SCENES[shown]
-  const source = busy ? scene.slice(0, scene.lastIndexOf('</svg>')) + marketSvg(busy) + '</svg>' : scene
-  const alt = ALT[shown] + (busy ? '; in the top-left corner a stall for each of the swarm\'s agents, empty while it works' : '')
+// The whole backdrop as one SVG: a theme's scene (cho-saigon's unless named by id), with its agents spliced in.
+export function backdrop(shown: MarketMode, busy: readonly string[] | null, id = 'cho-saigon') {
+  // an id with no scene (none, or unknown) gets cho-saigon's, as the tests' two-argument calls do
+  const theme = THEMES.find(t => t.id === id)?.scene ?? SAIGON
+  const scene = theme.modes[shown]
+  const source = busy ? scene.slice(0, scene.lastIndexOf('</svg>')) + theme.agents(busy) + '</svg>' : scene
+  const alt = theme.alt[shown] + (busy ? `; ${theme.agentsAlt}` : '')
   return { source, alt }
 }
 
@@ -473,7 +550,7 @@ let cloud = false
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     cloud = (await $.env.get('CLAUDE_CODE_REMOTE')) === 'true'
-    await $.command.register({ name: 'swarm-board', description: 'Open the swarm pane: agent status and task history; shoo clears the market\'s middle for 20 s; theme lists or picks this session\'s theme', argumentHint: '[shoo | theme [cho-saigon|none]]' })
+    await $.command.register({ name: 'swarm-board', description: 'Open the swarm pane: agent status and task history; shoo clears the scene\'s middle for 20 s; theme lists or picks this session\'s theme', argumentHint: `[shoo | theme [${THEMES.map(t => t.id).join('|')}]]` })
     void $.ui.open({ id: PANE, title: TITLE })
     clearUntil = 0
     await setMode($, 'normal')
@@ -511,11 +588,11 @@ export const register: Register = on => {
   on('command.run', { command: 'swarm-board' }, async ($, e) => {
     const [word = '', id] = e.args.trim().split(/\s+/)
     const sub = word.toLowerCase()
-    if (sub === 'shoo' && !(await current($)).look) return { text: 'No theme is on (theme none): there is no market to clear.' }
+    if (sub === 'shoo' && !(await current($)).look) return { text: 'No theme is on (theme none): there is nothing to clear.' }
     if (sub === 'shoo') {
       await clear($)
       await settle($, SHOO_MS)
-      return { text: 'The market\'s middle is clear for 20 s.' }
+      return { text: 'The middle is clear for 20 s.' }
     }
     if (sub === 'theme') {
       const cur = await current($)
@@ -534,7 +611,7 @@ export const register: Register = on => {
     const busy = await read($, market)
     const theme = `market: ${busy ? `${busy.length} busy` : 'no swarm log'}; backdrop: ${backdropSeen || 'never drawn here'}; ` +
       `theme: ${(await current($)).id}; message styles: ${styles}`
-    return { text: r.isPlaced ? `Swarm pane opened (0.3.0). ${theme}` : `Swarm pane not placed (0.3.0): ${r.reason}. ${theme}` }
+    return { text: r.isPlaced ? `Swarm pane opened (0.4.0). ${theme}` : `Swarm pane not placed (0.4.0): ${r.reason}. ${theme}` }
   })
 
   on('ui.render', { component: 'Pane' }, async ($, e) => {
@@ -696,13 +773,14 @@ export const register: Register = on => {
     )
   })
 
-  // The cho-saigon scene with the agent market, as one interactive Svg: one frame keeps the animation smooth.
+  // The session theme's scene with its agents, as one interactive Svg: one frame keeps the animation smooth.
   // Another theme's backdrop, surfaces that draw no scene, and a session on theme none are passed on.
   on('ui.render', { component: 'Backdrop' }, async ($, e, next) => {
-    if ((e.surface !== 'desktop' && e.surface !== 'mobile') || e.props.scene !== SCENE) return next(e)
-    if (!(await current($)).look) return next(e)
+    if (e.surface !== 'desktop' && e.surface !== 'mobile') return next(e)
+    const t = await current($)
+    if (!t.scene || e.props.scene !== t.id) return next(e)
     const { Svg } = $.ui.resolve(e)
-    const { source, alt } = backdrop(await read($, mode), await read($, market))
+    const { source, alt } = backdrop(await read($, mode), await read($, market), t.id)
     backdropSeen = `${e.surface}, scene ${e.props.scene}, ${source.length} chars`
     return <Svg source={source} alt={alt} isInteractive />
   })
