@@ -340,7 +340,7 @@ export const register: Register = on => {
     const r = await $.ui.open({ id: PANE, title: TITLE })
     await refresh($)
     // 0.1.5: say what the surface answered, so an empty pane can be told apart from an unplaced one
-    return { text: r.isPlaced ? 'Swarm pane opened (0.1.9).' : `Swarm pane not placed (0.1.9): ${r.reason}` }
+    return { text: r.isPlaced ? 'Swarm pane opened (0.1.10).' : `Swarm pane not placed (0.1.10): ${r.reason}` }
   })
 
   on('ui.render', { component: 'Pane' }, async ($, e) => {
@@ -536,7 +536,7 @@ export const register: Register = on => {
     const { Box, Svg } = $.ui.resolve(e)
     const away = busy.filter(n => ROSTER.some(r => r.slots.includes(n)))
     return (
-      <Box width="100%" height="100%">
+      <Box>
         {base}
         <Box position="absolute" top={0} left={0}>
           <Svg source={marketSvg(busy)} width={MARKET_W * MARKET_SCALE} height={MARKET_H * MARKET_SCALE}
