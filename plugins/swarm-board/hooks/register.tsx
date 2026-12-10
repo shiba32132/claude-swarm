@@ -402,6 +402,7 @@ const pickerProps = (t: Theme) => ({ theme: t.id, cols: gutter, themes: THEMES.m
 
 // The whole backdrop as one SVG: a theme's scene (cho-saigon's unless named by id), with its agents spliced in.
 export function backdrop(shown: MarketMode, busy: readonly string[] | null, id = 'cho-saigon') {
+  // an id with no scene (none, or unknown) gets cho-saigon's, as the tests' two-argument calls do
   const theme = THEMES.find(t => t.id === id)?.scene ?? SAIGON
   const scene = theme.modes[shown]
   const source = busy ? scene.slice(0, scene.lastIndexOf('</svg>')) + theme.agents(busy) + '</svg>' : scene
@@ -546,7 +547,7 @@ let cloud = false
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     cloud = (await $.env.get('CLAUDE_CODE_REMOTE')) === 'true'
-    await $.command.register({ name: 'swarm-board', description: 'Open the swarm pane: agent status and task history; shoo clears the market\'s middle for 20 s; theme lists or picks this session\'s theme', argumentHint: '[shoo | theme [cho-saigon|milwaukee-lab|none]]' })
+    await $.command.register({ name: 'swarm-board', description: 'Open the swarm pane: agent status and task history; shoo clears the scene\'s middle for 20 s; theme lists or picks this session\'s theme', argumentHint: `[shoo | theme [${THEMES.map(t => t.id).join('|')}]]` })
     void $.ui.open({ id: PANE, title: TITLE })
     clearUntil = 0
     await setMode($, 'normal')
@@ -584,11 +585,11 @@ export const register: Register = on => {
   on('command.run', { command: 'swarm-board' }, async ($, e) => {
     const [word = '', id] = e.args.trim().split(/\s+/)
     const sub = word.toLowerCase()
-    if (sub === 'shoo' && !(await current($)).look) return { text: 'No theme is on (theme none): there is no market to clear.' }
+    if (sub === 'shoo' && !(await current($)).look) return { text: 'No theme is on (theme none): there is nothing to clear.' }
     if (sub === 'shoo') {
       await clear($)
       await settle($, SHOO_MS)
-      return { text: 'The market\'s middle is clear for 20 s.' }
+      return { text: 'The middle is clear for 20 s.' }
     }
     if (sub === 'theme') {
       const cur = await current($)

@@ -505,7 +505,7 @@ test('theme none: no market drawn, no shoo icon (the ▾ stays), and shoo has no
   expect((await ui.find({ type: 'Client' }))?.props.props).toMatchObject({ theme: 'none' })
   expect(await ui.find({ type: 'Text', text: '↔', in: 'shoo' })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: '▾', in: 'shoo' })).toBeTruthy()
-  expect(await run($, 'shoo')).toMatch(/no market to clear/)
+  expect(await run($, 'shoo')).toMatch(/nothing to clear/)
   // A click where the icon stood does nothing.
   await ui.pointer({ type: 'up', x: 1, y: 2, button: 'left' })
   expect(await run($, 'theme')).toContain('none (Không theme) ← current')
@@ -606,7 +606,7 @@ test('a cloud session switches themes by command, and draws the market again on 
   const calls = themeCalls(on)
   await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
   expect(await run($, 'theme none')).toMatch(/^Theme: none/)
-  expect(await run($, 'shoo')).toMatch(/no market to clear/)
+  expect(await run($, 'shoo')).toMatch(/nothing to clear/)
   let scene = await $.ui.mount(backdrop('cho-saigon', 'desktop'))
   expect(await scene.find({ type: 'Svg' })).toBeFalsy()
   await scene.unmount()
@@ -657,7 +657,7 @@ test('shoo on theme none (post or command) moves no crowd; a shoo\'s timers left
     await scene.unmount()
   }
   await ui.post('shoo')
-  expect(await run($, 'shoo')).toMatch(/no market to clear/)
+  expect(await run($, 'shoo')).toMatch(/nothing to clear/)
   // Back on cho-saigon the market is at its normal day: neither shoo on none cleared it.
   await ui.post({ theme: 'cho-saigon' })
   const scene = await $.ui.mount(backdrop('cho-saigon', 'desktop'))
@@ -798,7 +798,9 @@ test('/swarm-board theme milwaukee wears the lab look, and its backdrop draws th
   expect(String(svgs[0]?.props.source)).toContain('MILWAUKEE</text>')
   expect(String(svgs[0]?.props.alt)).toContain('a desk for each of the swarm\'s agents')
   // the crowd still clears the middle for the chat
-  expect(await run($, 'shoo')).toMatch(/clear/)
+  const shoo = await run($, 'shoo')
+  expect(shoo).toBe('The middle is clear for 20 s.')
+  expect(shoo).not.toMatch(/market|lab|stall|desk/i) // the same words for every theme
   expect(await shown(scene)).toBe('out')
   await scene.unmount()
   // cho-saigon's scene is not this session's: passed on
@@ -819,4 +821,24 @@ test('the ▾ picker lists Milwaukee Lab and picks it', async ($, on) => {
   expect((await ui.find({ type: 'Client' }))?.props.props).toMatchObject({ theme: 'milwaukee-lab' })
   expect(await ui.find({ type: 'Text', text: '↔', in: 'shoo' })).toBeTruthy()
   await ui.unmount()
+})
+
+test('on milwaukee-lab the swarm log\'s busy agents type at their desks and the idle ones stand in the nook; cho-saigon, milwaukee-lab, none in order', async ($, on) => {
+  quiet(on, true)
+  mock.clock(on)
+  const calls = themeCalls(on)
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  await run($, 'theme mil')
+  const busy = Number((await run($, '')).match(/market: (\d+) busy/)?.[1])
+  expect(busy).toBeGreaterThan(0)
+  const scene = await $.ui.mount(backdrop('milwaukee-lab', 'desktop'))
+  const source = String((await scene.findAll({ type: 'Svg' }))[0]?.props.source)
+  expect(source.match(/href="#lw\d"/g)).toHaveLength(busy)
+  expect(source.match(/href="#l[ib]\d"/g)).toHaveLength(SLOTS.length - busy)
+  await scene.unmount()
+  await run($, 'theme none')
+  expect(calls).toEqual(['set cho-saigon', 'set milwaukee-lab', 'clear'])
+  const gone = await $.ui.mount(backdrop('milwaukee-lab', 'desktop'))
+  expect(await gone.find({ type: 'Svg' })).toBeFalsy()
+  await gone.unmount()
 })
