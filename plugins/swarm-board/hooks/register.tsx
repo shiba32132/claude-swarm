@@ -375,12 +375,16 @@ const LOOK: ThemeSetArgs = {
 
 // ---------- the milwaukee-lab look ----------
 // Concrete greys and Milwaukee red; the person's message is a red block with white words (a deep red at night).
+// Claude's words, larger and semibold, sit on dark glass (70% by day, 75% at night) so they read over any part of the
+// lab: white or cream on it stays above 6:1 even over the white logo, and the scene still shows through.
 const milMade = makeColors(MIL)
 const MIL_COLORS: ThemeSetArgs['colors'] = {
   ...milMade.theme,
   inputs: {
-    light: { ...milMade.theme.inputs.light, 'bg-user-message': '#db011c', 'text-user-message': '#ffffff' },
-    dark: { ...milMade.theme.inputs.dark, 'bg-user-message': '#6a0c18', 'text-user-message': '#f3ead8' },
+    light: { ...milMade.theme.inputs.light, 'bg-user-message': '#db011c', 'text-user-message': '#ffffff',
+      'bg-assistant-message': '#1c1c20b3', 'text-assistant-message': '#ffffff' },
+    dark: { ...milMade.theme.inputs.dark, 'bg-user-message': '#6a0c18', 'text-user-message': '#f3ead8',
+      'bg-assistant-message': '#141416bf', 'text-assistant-message': '#f3ead8' },
   },
 }
 // both floor plans wear the same look; only the backdrop's scene differs
@@ -388,9 +392,11 @@ const milBase = (scene: string): ThemeSetArgs => ({ colors: MIL_COLORS, backdrop
 const milLook = (scene: string): ThemeSetArgs => ({
   ...milBase(scene),
   style: {
+    Text: { fontSize: 16, lineHeight: 24, fontWeight: 'semibold' },
     Heading: { fontWeight: 'bold' },
+    AssistantMessage: { backgroundColor: 'bg-assistant-message', color: 'text-assistant-message', radius: 4, paddingX: 10, paddingY: 6 },
     UserMessage: { backgroundColor: 'bg-user-message', color: 'text-user-message', radius: 2, paddingX: 12, shadow: { x: 3, y: 3, blur: 0, color: '#1c1c1c55' } },
-    ToolUse: { fontFamily: ['mono'], radius: 0, paddingX: 8 },
+    ToolUse: { fontFamily: ['mono'], backgroundColor: 'bg-assistant-message', color: 'text-assistant-message', radius: 0, paddingX: 8 },
   },
 })
 
