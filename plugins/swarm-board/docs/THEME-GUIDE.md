@@ -70,18 +70,21 @@ the kit: `central(make, opts)` does the normal story `make(opts)` in `normal` an
 Shortcuts: `stroll(p, from, to, speed, delay)` walks a straight line forever at `speed` units per second, `delay`
 seconds into its loop (negative starts it part-way, so walkers don't bunch up); `hang(p, x, y, facing, svg)` is for
 someone who stays put: `svg` is their whole drawing in `normal` (e.g. `still(p, x, y)` plus bubbles), not an overlay,
-and in the other modes the kit walks `p` aside from x, y. Import `MODE` from `kit/motion.mjs` to drop props that make no sense while the crowd is away (cho-saigon drops the skipping rope).
+and in the other modes the kit walks `p` aside from x, y. Instead of walking to the edges, `opts.route` (central) or
+hang's last argument takes someone along points `[x, y]` (the last may add a facing): `out` walks it from where the
+normal loop starts them, `back` walks it home; milwaukee-lab routes its crew through doors into side rooms. Import `MODE` from `kit/motion.mjs` to drop props that make no sense while the crowd is away (cho-saigon drops the skipping rope).
 
 **The agent market corner.** `hooks/register.tsx` (`marketSvg`) draws a stall per agent over the scene's top-left
 corner (99 × 94 units from y 16) using drawings the theme must provide with fixed ids: `mst` (the stall), `mi`
 (seller and goods), `mb` (goods under a cloth), `mbuy` and `mlook` (shoppers), plus their CSS (`mq`, `mw`, `mh`,
 `m1`–`m4`). List those ids in the theme's `keep` so they survive the id shortening. Keep the corner free of
 scenery; the left crowd waits under it in `out`. A theme may draw its agents its own way: milwaukee-lab's `labSvg`
-draws an agent room over the top-right corner (150 × 89 units from x 330, y 16, anchored `xMaxYMin` so it is never
-cropped) from `ldk` (desk and plate), `lpt` (laptop), `lw0`–`lw3` (an agent typing), `lnk` (the snack table in the
-hall's nook below the room) and `li0`–`li3`/`lb0`–`lb3` (idle agents, facing us or from behind), with their CSS
-(`lt`, `lu`, `l1`–`l3`); see `themes/milwaukee-lab/lab.mjs`. Whatever it draws, it sits on its own opaque floor, since
-it is not sliced like the scene.
+draws an agent room over the top-right corner (150 × 89 units from x 330, y 16, sliced `xMidYMid` like the scene so it
+sits on it, in scene units; a narrow pane crops it as it crops the scene) from `ldk` (desk and plate), `lpt` (laptop),
+`lw0`–`lw3` (an agent typing), `li0`–`li3`/`lb0`–`lb3` (idle agents chatting in the hall, facing us or from behind) and
+`la0`–`la3`/`lv0`–`lv3` (an agent walking, coming or going), with their CSS (`lt`, `lu`, `l1`–`l3`, and `lm`, `lp`,
+`lr` for a walk); see `themes/milwaukee-lab/lab.mjs`. It gets the mode: in `out` the idle agents walk through the room's
+door to their desks, in `back` back to the hall.
 
 **Floor plans.** The mod cannot tell whether the desktop sidebar is open, so a theme that wants both an even layout and
 one that keeps clear of the sidebar ships each as its own theme from one set of art: milwaukee-lab's `layout.mjs` holds

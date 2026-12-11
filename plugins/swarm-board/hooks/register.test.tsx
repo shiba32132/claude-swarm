@@ -755,14 +755,15 @@ test('a refused theme clear does not break the pick: the reason shows in /swarm-
 })
 
 // ---------- milwaukee-lab ----------
-test('labSvg(): a desk and role plate per slot; busy agents type at their desks, idle ones stand in the snack nook', () => {
+test('labSvg(): a desk and role plate per slot; busy agents type at their desks, idle ones chat in the hall', () => {
   const idle = labSvg([])
   const busy = labSvg(SLOTS)
   const some = labSvg(['Lead', 'Coder 1', 'Reviewer 2', 'UX'])
-  for (const svg of [idle, busy, some]) {
+  const walks = (['out', 'back'] as const).flatMap(shown => [labSvg([], shown), labSvg(SLOTS.slice(0, 4), shown, -40)])
+  for (const svg of [idle, busy, some, ...walks]) {
     for (const name of SLOTS) expect(svg).toContain(`>${name}</text>`)
     expect(svg.match(/href="#ldk"/g)).toHaveLength(SLOTS.length)
-    expect(svg).toContain('preserveAspectRatio="xMaxYMin slice"') // anchored top-right, never cropped there
+    expect(svg).toContain('preserveAspectRatio="xMidYMid slice"') // sliced like the scene, so it sits on it
     expect(svg.match(/href="[^"]*"/g)?.every(h => /^href="#\w+"$/.test(h))).toBe(true)
     expect(/url\(|data:|<image|&#|<style|<\?|\\\\|xlink/.test(svg)).toBe(false)
   }
@@ -773,11 +774,20 @@ test('labSvg(): a desk and role plate per slot; busy agents type at their desks,
   expect(count(busy, /href="#l[ib]\d"/g)).toBe(0)
   expect(count(some, /href="#lw\d"/g)).toBe(4)
   expect(count(some, /href="#l[ib]\d"/g)).toBe(5)
+  // the hall's offset moves the groups by the logo, not the nook's under the room
+  const spots = (svg: string) => [...svg.matchAll(/<use x="(\d+)" y="(\d+)"/g)].map(([, x, y]) => `${x},${y}`)
+  expect(spots(labSvg([], 'normal', -40)).slice(0, 4)).toEqual(['454,130', '466,127', '150,188', '162,192'])
+  // while the chat's text appears the idle ones walk to their desks (one pose at the end each), and back to the hall
+  for (const svg of walks) {
+    expect(count(svg, /class="lr"/g)).toBe(count(svg, /<g transform="translate\(\d+,\d+\)"><g class="lm"/g))
+    expect(count(svg, /class="lm"/g)).toBeGreaterThan(0)
+  }
+  expect(count(walks[0]!, /class="lr"[^>]*href="#li\d"/g)).toBe(SLOTS.length) // standing beside the desk, facing us
   // every drawing it uses is in every mode of the scene
   for (const shown of ['normal', 'out', 'back'] as const) {
     for (const theme of ['milwaukee-lab', 'milwaukee-lab-sidebar']) {
       const scene = backdropSvg(shown, null, theme).source
-      for (const [, id] of (idle + busy).matchAll(/href="#(\w+)"/g)) expect(scene).toContain(`id="${id}"`)
+      for (const [, id] of (idle + busy + walks.join('')).matchAll(/href="#(\w+)"/g)) expect(scene).toContain(`id="${id}"`)
     }
   }
 })
@@ -826,7 +836,7 @@ test('the ▾ picker lists Milwaukee Lab and picks it', async ($, on) => {
   await ui.unmount()
 })
 
-test('on milwaukee-lab the swarm log\'s busy agents type at their desks and the idle ones stand in the nook; cho-saigon, milwaukee-lab, none in order', async ($, on) => {
+test('on milwaukee-lab the swarm log\'s busy agents type at their desks and the idle ones chat in the hall; cho-saigon, milwaukee-lab, none in order', async ($, on) => {
   quiet(on, true)
   mock.clock(on)
   const calls = themeCalls(on)

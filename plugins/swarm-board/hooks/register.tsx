@@ -247,17 +247,43 @@ export function marketSvg(busy: readonly string[]): string {
 }
 
 // ---------- the Milwaukee lab's agent room: a desk per roster slot, top right ----------
-// Drawn like the market, from drawings the milwaukee-lab scene keeps (themes/milwaukee-lab/lab.mjs), but anchored
-// top-right: the room is 150 by 89 units from x 330, y 16, with 50 by 29 desks; below it the hall's snack nook.
+// Drawn like the market, from drawings the milwaukee-lab scene keeps (themes/milwaukee-lab/lab.mjs), and sliced like the
+// scene so it sits on it: the room is 150 by 89 units from x 330, y 16, with 50 by 29 desks and a door at x 430-442.
 const DESK_W = 50
 const DESK_H = 29
-// where idle agents stand in the nook (room units): five behind the snack table, then four in front of it, from behind
-const NOOK_SPOTS = [[87, 109], [99, 109], [111, 109], [123, 109], [135, 109], [93, 128], [105, 128], [117, 128], [129, 128]]
+// where idle agents chat in the red hall (scene units, on SIDEBAR's plan), in threes: in the nook under the room, left of
+// the logo and right of it, filled two by two; the last two groups move with the hall (`hall`: its x offset, layout.mjs)
+const HALL_SPOTS = [[454, 130, 0], [466, 127, 0], [190, 188, 1], [202, 192, 1], [356, 214, 1], [368, 210, 1], [460, 142, 0], [196, 206, 1], [362, 228, 1]]
+// where an agent stands beside its desk, on the side of the aisle it walks up (x in the room, by column)
+const DESK_SIDE = [50, 96, 145]
+const WALK_S = 2.4
 
-// A busy agent sits at its desk typing; an idle one has left an empty chair for the snack table, where it eats,
-// drinks and chats. Each slot keeps one look (lw/li/lb by slot), and their bubbles are staggered.
-export function labSvg(busy: readonly string[]): string {
-  let desks = '', plates = '', behind = '', front = ''
+// A walk at a steady pace through points, drawn where it ends: nested legs, each sliding from where it starts (lm), a
+// pose per leg shown while it lasts (lp: from behind going up, else coming, flipped going left), then `end` (lr).
+function walk(pts: number[][], look: number, end: string): string {
+  const lens = pts.slice(1).map(([x, y], k) => Math.hypot(x! - pts[k]![0]!, y! - pts[k]![1]!))
+  const pace = lens.reduce((a, b) => a + b, 0) / WALK_S
+  const sec = (n: number) => `${+n.toFixed(2)}s`
+  let t = 0, legs = '', poses = '', open = 0
+  lens.forEach((len, k) => {
+    if (!len) return
+    const [x0, y0] = pts[k]!, [x1, y1] = pts[k + 1]!
+    const time = `--t:${sec(len / pace)};--w:${sec(t)}`
+    const up = y1! < y0! && Math.abs(y1! - y0!) > Math.abs(x1! - x0!)
+    legs += `<g class="lm" style="--x:${x0! - x1!}px;--y:${y0! - y1!}px;${time}">`
+    poses += `<use class="lp" style="${time}"${!up && x1! < x0! ? ' transform="scale(-1,1)"' : ''} href="#l${up ? 'v' : 'a'}${look}"/>`
+    open++
+    t += len / pace
+  })
+  const [x, y] = pts.at(-1)!
+  return `<g transform="translate(${x},${y})">${legs}${poses}${end.replace('style="', `class="lr" style="--w:${sec(t)};`)}${'</g>'.repeat(open)}</g>`
+}
+
+// A busy agent sits at its desk typing; an idle one has left an empty chair to chat in the hall, eating and drinking. While
+// the chat's text appears (out) the idle ones walk through the room's door to stand beside their desks, and walk back
+// (back). Each slot keeps one look (lw/li/lb by slot), and their bubbles are staggered.
+export function labSvg(busy: readonly string[], shown: MarketMode = 'normal', hall = 0): string {
+  let desks = '', plates = '', agents = ''
   let idle = 0
   ROSTER.flatMap(r => r.slots.map(name => ({ name, color: r.color }))).forEach(({ name, color }, i) => {
     const x = (i % 3) * DESK_W
@@ -266,16 +292,24 @@ export function labSvg(busy: readonly string[]): string {
     desks += `<g transform="translate(${x},${y})" style="--u:${color}"><use href="#ldk"/>${away ? `<use href="#lw${i % 4}"/>` : ''}</g>`
     plates += `<text x="${x + 26.5}" y="${y + 4.9}">${name}</text>`
     if (away) return
-    const [sx, sy] = NOOK_SPOTS[idle]!
-    const who = `<use x="${sx}" y="${sy}" style="--d:-${(i * 5) % 16}s" href="#${idle < 5 ? 'li' : 'lb'}${i % 4}"/>`
-    if (idle++ < 5) behind += who
-    else front += who
+    const [hx, hy, moves] = HALL_SPOTS[idle]!
+    const spot = [hx! + moves! * hall, hy!]
+    const pose = (href: string) => `<use style="--d:-${(i * 5) % 16}s" href="#${href}${i % 4}"/>`
+    const chat = pose(idle++ < 6 ? 'li' : 'lb')
+    if (shown === 'normal') {
+      agents += chat.replace('<use ', `<use x="${spot[0]}" y="${spot[1]}" `)
+      return
+    }
+    // up the hall's top to the door, along the aisle in front of the bottom desks, up the aisle beside its desk
+    const desk = [330 + x + DESK_SIDE[i % 3]!, 16 + y + 24]
+    const route = [spot, ...(spot[1]! > 150 ? [[spot[0]!, 146], [436, 146]] : [[436, 116]]), [436, 102], [desk[0]!, 102], desk]
+    agents += shown === 'out' ? walk(route, i % 4, pose('li')) : walk(route.reverse(), i % 4, chat)
   })
-  return `<svg viewBox="0 0 480 300" preserveAspectRatio="xMaxYMin slice" width="100%" height="100%"><g transform="translate(330,16)">` +
-    `<path class="lf" d="M0 0h150v89h-150z"/><path class="hl" d="M65 89h85v45h-85z"/>${desks}` +
+  return `<svg viewBox="0 0 480 300" preserveAspectRatio="xMidYMid slice" width="100%" height="100%"><g transform="translate(330,16)">` +
+    `<path class="lf" d="M0 0h150v89h-150z"/>${desks}` +
     `<path class="wl" d="M0 0h2v89h-2zM0 87h100v2h-100zm112 0h38v2h-38z"/><path fill="#ffffff" d="M14 81h26v5h-26z"/>` +
-    `${behind}<use x="65" y="89" href="#lnk"/>${front}` +
-    `<g font-family="monospace" font-size="4.2" font-weight="bold" text-anchor="middle" fill="${INK}">${plates}<text x="27" y="85">AGENT ROOM</text></g></g></svg>`
+    `<g font-family="monospace" font-size="4.2" font-weight="bold" text-anchor="middle" fill="${INK}">${plates}<text x="27" y="85">AGENT ROOM</text></g></g>` +
+    `${agents}</svg>`
 }
 
 // ---------- the cho-saigon look ----------
@@ -363,7 +397,7 @@ const milLook = (scene: string): ThemeSetArgs => ({
 // The themes a session can pick (/swarm-board theme, the ▾ picker by the shoo icon). `look` is set, or `base` on an
 // older build that refuses `style`; a theme with no look (none) leaves the app's own look: picking it clears the theme.
 // `scene` is what the theme's Backdrop draws: its scene in each mode, their alt texts, and the agents drawn over it.
-type Scene = { modes: Record<MarketMode, string>; alt: Record<MarketMode, string>; agents: (busy: readonly string[]) => string; agentsAlt: string }
+type Scene = { modes: Record<MarketMode, string>; alt: Record<MarketMode, string>; agents: (busy: readonly string[], shown: MarketMode) => string; agentsAlt: string }
 type Theme = { id: string; label: string; aliases: string[]; look?: ThemeSetArgs; base?: ThemeSetArgs; scene?: Scene }
 const SAIGON: Scene = {
   modes: { normal: SCENE_NORMAL, out: SCENE_OUT, back: SCENE_BACK },
@@ -375,22 +409,23 @@ const SAIGON: Scene = {
   agents: marketSvg,
   agentsAlt: 'in the top-left corner a stall for each of the swarm\'s agents, empty while it works',
 }
-// the lab on either floor plan: even (a closed sidebar) or with the left 97 units left to an open sidebar
-const milScene = (m: { SCENE_NORMAL: string; SCENE_OUT: string; SCENE_BACK: string }): Scene => ({
+// the lab on either floor plan: even (a closed sidebar) or with the left 97 units left to an open sidebar; `hall` is the
+// plan's hall offset (themes/milwaukee-lab/layout.mjs, dx.hall), for the idle agents
+const milScene = (m: { SCENE_NORMAL: string; SCENE_OUT: string; SCENE_BACK: string }, hall: number): Scene => ({
   modes: { normal: m.SCENE_NORMAL, out: m.SCENE_OUT, back: m.SCENE_BACK },
   alt: {
     normal: 'A pixel-art tool test lab seen from above: rooms for drop, wet, loud, manual and automated tests, battery and torque labs, around a red central hall with café tables',
-    out: 'The lab crew steps aside to the edges to leave the middle clear',
-    back: 'The lab crew walks back into the middle',
+    out: 'The lab crew steps aside through the doors into the side rooms to leave the middle clear',
+    back: 'The lab crew walks back out into the hall',
   },
-  agents: labSvg,
-  agentsAlt: 'in the top-right corner a desk for each of the swarm\'s agents, the agent typing there while it works and at the snack table otherwise',
+  agents: (busy, shown) => labSvg(busy, shown, hall),
+  agentsAlt: 'in the top-right corner a desk for each of the swarm\'s agents, the agent typing there while it works and chatting in the hall otherwise',
 })
 const THEMES: Theme[] = [
   { id: 'cho-saigon', label: 'Chợ Sài Gòn', aliases: ['saigon'], look: LOOK, base: BASE, scene: SAIGON },
-  { id: 'milwaukee-lab', label: 'Milwaukee Lab', aliases: ['milwaukee', 'mil'], look: milLook('milwaukee-lab'), base: milBase('milwaukee-lab'), scene: milScene(LAB) },
+  { id: 'milwaukee-lab', label: 'Milwaukee Lab', aliases: ['milwaukee', 'mil'], look: milLook('milwaukee-lab'), base: milBase('milwaukee-lab'), scene: milScene(LAB, -40) },
   { id: 'milwaukee-lab-sidebar', label: 'Milwaukee Lab · sidebar', aliases: ['mil-sidebar'], look: milLook('milwaukee-lab-sidebar'),
-    base: milBase('milwaukee-lab-sidebar'), scene: milScene(LAB_SIDEBAR) },
+    base: milBase('milwaukee-lab-sidebar'), scene: milScene(LAB_SIDEBAR, 0) },
   { id: 'none', label: 'Không theme', aliases: [] },
 ]
 const findTheme = (name: string) => {
@@ -408,7 +443,7 @@ export function backdrop(shown: MarketMode, busy: readonly string[] | null, id =
   // an id with no scene (none, or unknown) gets cho-saigon's, as the tests' two-argument calls do
   const theme = THEMES.find(t => t.id === id)?.scene ?? SAIGON
   const scene = theme.modes[shown]
-  const source = busy ? scene.slice(0, scene.lastIndexOf('</svg>')) + theme.agents(busy) + '</svg>' : scene
+  const source = busy ? scene.slice(0, scene.lastIndexOf('</svg>')) + theme.agents(busy, shown) + '</svg>' : scene
   const alt = theme.alt[shown] + (busy ? `; ${theme.agentsAlt}` : '')
   return { source, alt }
 }
@@ -611,7 +646,7 @@ export const register: Register = on => {
     const busy = await read($, market)
     const theme = `market: ${busy ? `${busy.length} busy` : 'no swarm log'}; backdrop: ${backdropSeen || 'never drawn here'}; ` +
       `theme: ${(await current($)).id}; message styles: ${styles}`
-    return { text: r.isPlaced ? `Swarm pane opened (0.4.0). ${theme}` : `Swarm pane not placed (0.4.0): ${r.reason}. ${theme}` }
+    return { text: r.isPlaced ? `Swarm pane opened (0.4.1). ${theme}` : `Swarm pane not placed (0.4.1): ${r.reason}. ${theme}` }
   })
 
   on('ui.render', { component: 'Pane' }, async ($, e) => {

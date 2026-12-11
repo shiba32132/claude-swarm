@@ -94,9 +94,32 @@ function along(track, p) {
   }
   return track[track.length - 1].slice(1, 3)
 }
-// Someone who walks through the middle: in 'normal' they do `opts`; otherwise they make room.
+// the way to face on the leg from a to b: sideways by x, 'u' going up, and going down as before (or 'r')
+export const facing = ([x1, y1], [x2, y2], was = 'r') =>
+  Math.abs(x2 - x1) >= Math.abs(y2 - y1) ? (x2 < x1 ? 'l' : x2 > x1 ? 'r' : was) : y2 < y1 ? 'u' : was === 'u' ? 'r' : was
+// a track through points at a steady pace, from percent p0 to p1, each point facing along the leg that starts there
+export function legs(points, p0 = 0, p1 = 100) {
+  const d = points.map((p, i) => (i ? Math.hypot(p[0] - points[i - 1][0], p[1] - points[i - 1][1]) : 0))
+  const total = d.reduce((a, b) => a + b, 0) || 1
+  let run = 0, f = 'r'
+  return points.map((p, i) => {
+    run += d[i]
+    if (i < points.length - 1) f = facing(p, points[i + 1], f)
+    return [p0 + ((p1 - p0) * run) / total, p[0], p[1], f]
+  })
+}
+// Someone who walks through the middle: in 'normal' they do `opts`; otherwise they make room. With `opts.route`
+// (points [x, y] or [x, y, facing at the end], say through a door into a side room) 'out' walks it from where the
+// normal loop starts them and 'back' walks it home again; without it they walk aside to the edges.
 export function central(make, opts) {
   if (MODE === 'normal') return make(opts)
+  if (opts.route) {
+    const pts = [along(opts.track, 0), ...opts.route.map(p => p.slice(0, 2))]
+    const way = MODE === 'out' ? pts : pts.toReversed()
+    const track = legs(way, 0, 92)
+    const end = MODE === 'out' ? opts.route.at(-1)?.[2] ?? track.at(-1)[3] : opts.track[0][3]
+    return make({ ...opts, shows: [], once: true, delay: 0, dur: OUT_DUR, track: [...track, [100, ...way.at(-1), end === 'u' ? 'r' : end]] })
+  }
   const start = inView(along(opts.track, 0)) ? along(opts.track, 0) : along(opts.track, 50)
   const left = start[0] < CHAT_MID
   const slot = sideSlot++
@@ -122,5 +145,6 @@ export function stroll(p, from, to, speed, delay = 0) {
   const dur = Math.round(Math.hypot(to[0] - from[0], to[1] - from[1]) / speed)
   return central(o => walker(p, o), { track: [[0, ...from, f], [100, ...to, f]], dur, delay })
 }
-// someone who stays put in 'normal' (drawn as `normalSvg`) and walks aside otherwise
-export const hang = (p, x, y, f, normalSvg) => central(o => (MODE === 'normal' ? normalSvg : walker(p, o)), { track: [[0, x, y, f], [100, x, y, f]], dur: 10 })
+// someone who stays put in 'normal' (drawn as `normalSvg`) and walks aside otherwise (or along `route`, as central's)
+export const hang = (p, x, y, f, normalSvg, route) =>
+  central(o => (MODE === 'normal' ? normalSvg : walker(p, o)), { track: [[0, x, y, f], [100, x, y, f]], dur: 10, route })
