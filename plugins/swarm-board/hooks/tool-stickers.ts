@@ -1,18 +1,20 @@
-// milwaukee-lab's reply stickers: 20 power tools as pixel art, each drawn as a die-cut sticker (a white outline one
-// pixel wide and a soft drop shadow), tilted a little. The lab look puts one in the top-left corner of Claude's reply
+// milwaukee-lab's reply stickers: 20 power tools as pixel art, each drawn as a die-cut sticker (a red outline one
+// pixel wide and a hard dark shadow), tilted a little. The lab look puts one in the top-left corner of Claude's reply
 // box. Grids face left; '.' is clear, the other letters are PAL's colors (the lab's red, black and greys).
 
 type Path = { d: string; color: `#${string}` }
 
+// Every color stays at 3:1 or more against the reply's white and cream words: the app drops a reply rule for its own
+// colors when a color of its drawing is under that (the style docs: every color of a fill counts as behind the words).
 const PAL: Record<string, `#${string}`> = {
   R: '#db011c', // Milwaukee red
   r: '#8e0012', // its shade
   k: '#1c1c1c',
   d: '#45454b',
-  g: '#8a8a92',
-  s: '#c9c9cf', // steel
-  y: '#ffc425', // lamp, LEDs
-  G: '#4cc45a', // charge gauge
+  g: '#6e6e76',
+  s: '#7a7a82', // steel
+  y: '#9a6a00', // lamp, LEDs
+  G: '#237a30', // charge gauge
 }
 
 export const TOOLS: { name: string; grid: string[] }[] = [
@@ -330,8 +332,8 @@ export function sticker(grid: readonly string[], cx: number, cy: number, px: num
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) die.add(`${x + i},${y + j}`)
   }))
   return [
-    { d: path(die, 0.8, 1.2), color: '#00000040' },
-    { d: path(die), color: '#ffffff' },
+    { d: path(die, 0.8, 1.2), color: '#1c1c1c' }, // a hard shadow: a translucent color would count as see-through
+    { d: path(die), color: '#db011c' },
     ...[...byColor].map(([ch, cells]) => ({ d: path(cells), color: PAL[ch]! })),
   ]
 }

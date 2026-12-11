@@ -376,18 +376,18 @@ const LOOK: ThemeSetArgs = {
 
 // ---------- the milwaukee-lab look ----------
 // Concrete greys and Milwaukee red; the person's message is a red block with white words (a deep red at night).
-// Claude's words, larger and semibold, sit on dark glass (90% by day, 92% at night) so they read over any part of the
-// lab. Over a backdrop the app draws a rule's colors only on a fill that is solid or nearly so (0.4.1's 70% and 75%
-// were dropped for the app's own colors). The sticker's white outline is under 3:1 against the words, so the app also
-// paints backgroundColor under the words (ThemeBoxRule.slice); at this opacity that second layer hardly shows.
+// Claude's words, larger and semibold, sit on a solid dark plate. Over a backdrop the app draws a rule's colors only on
+// a fill solid enough, and every color of the drawing counts as behind the words: 0.4.1's 70% and 0.4.2's 90% glass
+// were both dropped for the app's own colors on the desktop app, so the plate is solid and every sticker color, the
+// red corner and its hairline stay at 3:1 or more against the words.
 const milMade = makeColors(MIL)
 const MIL_COLORS: ThemeSetArgs['colors'] = {
   ...milMade.theme,
   inputs: {
     light: { ...milMade.theme.inputs.light, 'bg-user-message': '#db011c', 'text-user-message': '#ffffff',
-      'bg-assistant-message': '#1c1c20e6', 'text-assistant-message': '#ffffff' },
+      'bg-assistant-message': '#1c1c20', 'text-assistant-message': '#ffffff' },
     dark: { ...milMade.theme.inputs.dark, 'bg-user-message': '#6a0c18', 'text-user-message': '#f3ead8',
-      'bg-assistant-message': '#141416eb', 'text-assistant-message': '#f3ead8' },
+      'bg-assistant-message': '#141416', 'text-assistant-message': '#f3ead8' },
   },
 }
 // Claude's reply: a rounded glass box with a tool sticker on its top-left corner and a red corner at the bottom
@@ -412,7 +412,7 @@ const replyRule = (grid: readonly string[], tilt: number): ThemeMessageRule => (
       paths: [
         { d: GLASS, color: 'bg-assistant-message' },
         { d: RED_CORNER + SLASHES, color: '#db011c' },
-        { d: HAIRLINE, strokeWidth: 1, color: '#ffffff' },
+        { d: HAIRLINE, strokeWidth: 1, color: '#1c1c1c' },
         ...sticker(grid, 22, 18, 1.8, tilt),
       ],
     },
@@ -689,7 +689,7 @@ export const register: Register = on => {
     const busy = await read($, market)
     const theme = `market: ${busy ? `${busy.length} busy` : 'no swarm log'}; backdrop: ${backdropSeen || 'never drawn here'}; ` +
       `theme: ${(await current($)).id}; message styles: ${styles}`
-    return { text: r.isPlaced ? `Swarm pane opened (0.4.2). ${theme}` : `Swarm pane not placed (0.4.2): ${r.reason}. ${theme}` }
+    return { text: r.isPlaced ? `Swarm pane opened (0.4.3). ${theme}` : `Swarm pane not placed (0.4.3): ${r.reason}. ${theme}` }
   })
 
   on('ui.render', { component: 'Pane' }, async ($, e) => {
