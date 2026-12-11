@@ -412,8 +412,8 @@ const GLASS = 'M22 10H116A12 12 0 0 1 128 22V84A12 12 0 0 1 116 96H22A12 12 0 0 
 const RED_CORNER = 'M108 93H116A9 9 0 0 0 125 84V70L121 74V84A5 5 0 0 1 116 89H112Z'
 const SLASHES = 'M101 93H105L109 89H105ZM96 93H100L104 89H100Z'
 // The sticker is upright and drawn 2 points to a pixel, so its pixels stay square and crisp.
-// Both kinds of message wear it: Claude's on the dark plate with a red band, the person's on the red plate with a black
-// band (red on red would vanish).
+// The lab's two kinds of message wear it, Claude's on the dark plate with a red band and the person's on the red plate with a
+// black band (red on red would vanish); the market's replies wear it too, with its goods for stickers.
 type Who = 'assistant' | 'user'
 const ACCENT: Record<Who, `#${string}`> = { assistant: '#db011c', user: '#1c1c1c' }
 // the stickers' die-cut edge: a steel grey, the lightest that keeps 3:1 against white and cream words (white can't)
