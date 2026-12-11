@@ -399,19 +399,19 @@ const HAIRLINE = 'M123.5 85.5V84A7.5 7.5 0 0 1 116 91.5H102.5' // keeps the red 
 const replyRule = (grid: readonly string[], tilt: number): ThemeMessageRule => ({
   backgroundColor: 'bg-assistant-message',
   color: 'text-assistant-message',
-  paddingTop: 28,
+  paddingTop: 36,
   paddingBottom: 13,
   paddingLeft: 16,
   paddingRight: 16,
   fill: {
     vector: {
       viewBox: [128, 96],
-      slice: [30, 42, 14, 32],
+      slice: [37, 42, 14, 42],
       paths: [
         { d: GLASS, color: 'bg-assistant-message' },
         { d: RED_CORNER + SLASHES, color: '#db011c' },
         { d: HAIRLINE, strokeWidth: 1, color: '#ffffff' },
-        ...sticker(grid, 15, 13, 1.5, tilt),
+        ...sticker(grid, 22, 18, 1.8, tilt),
       ],
     },
   },
