@@ -378,8 +378,8 @@ const LOOK: ThemeSetArgs = {
 // Concrete greys and Milwaukee red; the person's message is a red block with white words (a deep red at night).
 // Claude's words, larger and semibold, sit on a solid dark plate. Over a backdrop the app draws a rule's colors only on
 // a fill solid enough, and every color of the drawing counts as behind the words: 0.4.1's 70% and 0.4.2's 90% glass
-// were both dropped for the app's own colors on the desktop app, so the plate is solid and every sticker color, the
-// red corner and its hairline stay at 3:1 or more against the words.
+// were both dropped for the app's own colors on the desktop app, so the plate is solid, and every sticker color and the
+// red corner stay at 3:1 or more against the words.
 const milMade = makeColors(MIL)
 const MIL_COLORS: ThemeSetArgs['colors'] = {
   ...milMade.theme,
@@ -390,38 +390,47 @@ const MIL_COLORS: ThemeSetArgs['colors'] = {
       'bg-assistant-message': '#141416', 'text-assistant-message': '#f3ead8' },
   },
 }
-// Claude's reply: a rounded glass box with a tool sticker on its top-left corner and a red corner at the bottom
+// Claude's reply: a rounded plate with a tool sticker on its top-left corner and a red corner at the bottom
 // right. The sticker and the red corner sit in the corners of the 9-slice, so they draw once whatever the box's size.
-// The sticker is stuck on the corner, hanging over the glass's edge; the words run the full width below it, and a
+// The sticker is stuck on the corner, hanging over the plate's edge; the words run the full width below it, and a
 // one-line reply is still as tall as the two corners.
 const GLASS = 'M22 10H116A12 12 0 0 1 128 22V84A12 12 0 0 1 116 96H22A12 12 0 0 1 10 84V22A12 12 0 0 1 22 10Z'
-const RED_CORNER = 'M98 96H116A12 12 0 0 0 128 84V81L123.5 85.5V84A7.5 7.5 0 0 1 116 91.5H102.5Z' // cut at both ends
-const SLASHES = 'M93 91.5H96.5L99.5 88.5H96ZM87.5 91.5H91L94 88.5H90.5Z'
-const HAIRLINE = 'M123.5 85.5V84A7.5 7.5 0 0 1 116 91.5H102.5' // keeps the red corner apart from the lab's red floor
-const replyRule = (grid: readonly string[], tilt: number): ThemeMessageRule => ({
-  backgroundColor: 'bg-assistant-message',
-  color: 'text-assistant-message',
-  paddingTop: 36,
+// a 4-point red band round the bottom-right corner, 3 points inside the plate's edge so the dark rim keeps it apart
+// from the lab's red floor, cut on a slant at both ends, with two slashes before it
+const RED_CORNER = 'M92 93H116A9 9 0 0 0 125 84V70L121 74V84A5 5 0 0 1 116 89H96Z'
+const SLASHES = 'M85 93H89L93 89H89ZM80 93H84L88 89H84Z'
+// The sticker is upright and drawn 2 points to a pixel, so its pixels stay square and crisp.
+// Both kinds of message wear it: Claude's on the dark plate with a red band, the person's on the red plate with a black
+// band (red on red would vanish).
+type Who = 'assistant' | 'user'
+const ACCENT: Record<Who, `#${string}`> = { assistant: '#db011c', user: '#1c1c1c' }
+// the stickers' die-cut edge: a steel grey, the lightest that keeps 3:1 against white and cream words (white can't)
+const EDGE = '#84848a'
+const messageRule = (who: Who, grid: readonly string[]): ThemeMessageRule => ({
+  backgroundColor: `bg-${who}-message`,
+  color: `text-${who}-message`,
+  // the red plate keeps its hard shadow, so it stands off the lab's red floor (the shadow is never behind the words)
+  ...(who === 'user' ? { shadow: { x: 3, y: 3, blur: 0, color: '#1c1c1c55' } } : {}),
+  paddingTop: 37,
   paddingBottom: 13,
   paddingLeft: 16,
   paddingRight: 16,
   fill: {
     vector: {
       viewBox: [128, 96],
-      slice: [37, 42, 14, 42],
+      slice: [37, 48, 27, 48],
       paths: [
-        { d: GLASS, color: 'bg-assistant-message' },
-        { d: RED_CORNER + SLASHES, color: '#db011c' },
-        { d: HAIRLINE, strokeWidth: 1, color: '#1c1c1c' },
-        ...sticker(grid, 22, 18, 1.8, tilt),
+        { d: GLASS, color: `bg-${who}-message` },
+        { d: RED_CORNER + SLASHES, color: ACCENT[who] },
+        ...sticker(grid, 24, 18, 2, 0, EDGE),
       ],
     },
   },
 })
-// A rule list holds 4 rules and each reply keeps one: every time the look goes on, 4 of the 20 tools, tilted either way.
-const replyRules = () => {
+// A rule list holds 4 rules and each reply keeps one: every time the look goes on, 4 of the 20 tools.
+const messageRules = (who: Who) => {
   const tools = [...TOOLS]
-  return [-6, 5, -4, 7].map(tilt => replyRule(tools.splice(Math.floor(Math.random() * tools.length), 1)[0]!.grid, tilt))
+  return [0, 1, 2, 3].map(() => messageRule(who, tools.splice(Math.floor(Math.random() * tools.length), 1)[0]!.grid))
 }
 // both floor plans wear the same look; only the backdrop's scene differs
 const milBase = (scene: string): ThemeSetArgs => ({ colors: MIL_COLORS, backdrop: { scene, glass: { blur: 0, opacity: 0 } } })
@@ -430,9 +439,10 @@ const milLook = (scene: string): ThemeSetArgs => ({
   style: {
     Text: { fontSize: 16, lineHeight: 24, fontWeight: 'semibold' },
     Heading: { fontWeight: 'bold' },
-    AssistantMessage: replyRules(),
-    UserMessage: { backgroundColor: 'bg-user-message', color: 'text-user-message', radius: 2, paddingX: 12, shadow: { x: 3, y: 3, blur: 0, color: '#1c1c1c55' } },
-    ToolUse: { fontFamily: ['mono'], backgroundColor: 'bg-assistant-message', color: 'text-assistant-message', radius: 0, paddingX: 8 },
+    AssistantMessage: messageRules('assistant'),
+    UserMessage: messageRules('user'),
+    // the tool row on the same plate, rounded like the replies
+    ToolUse: { fontFamily: ['mono'], backgroundColor: 'bg-assistant-message', color: 'text-assistant-message', radius: 8, paddingX: 10 },
   },
 })
 
@@ -689,7 +699,7 @@ export const register: Register = on => {
     const busy = await read($, market)
     const theme = `market: ${busy ? `${busy.length} busy` : 'no swarm log'}; backdrop: ${backdropSeen || 'never drawn here'}; ` +
       `theme: ${(await current($)).id}; message styles: ${styles}`
-    return { text: r.isPlaced ? `Swarm pane opened (0.4.3). ${theme}` : `Swarm pane not placed (0.4.3): ${r.reason}. ${theme}` }
+    return { text: r.isPlaced ? `Swarm pane opened (0.4.4). ${theme}` : `Swarm pane not placed (0.4.4): ${r.reason}. ${theme}` }
   })
 
   on('ui.render', { component: 'Pane' }, async ($, e) => {
