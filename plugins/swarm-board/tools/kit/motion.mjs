@@ -123,8 +123,8 @@ export function central(make, opts) {
   const start = inView(along(opts.track, 0)) ? along(opts.track, 0) : along(opts.track, 50)
   const left = start[0] < CHAT_MID
   const slot = sideSlot++
-  // the left side waits in the free corner under the agent market
-  const edge = left ? [12 + (slot % 5) * 14, Math.max(130, Math.min(290, start[1]))] : [418 + (slot % 3) * 8, Math.max(70, Math.min(290, start[1]))]
+  // the left side waits between the sidebar and the chat column, above the clothes rail (cho-saigon's stalls fill the corner under the agent market)
+  const edge = left ? [106 + (slot % 5) * 14, Math.max(40, Math.min(210, start[1]))] : [418 + (slot % 3) * 8, Math.max(70, Math.min(290, start[1]))]
   const out = left ? 'l' : 'r', inward = left ? 'r' : 'l'
   if (MODE === 'out') {
     return make({ ...opts, shows: [], once: true, delay: 0, dur: OUT_DUR,

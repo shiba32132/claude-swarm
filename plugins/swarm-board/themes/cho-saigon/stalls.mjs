@@ -6,6 +6,10 @@ import { C } from './palette.mjs'
 
 // The app's sidebar covers about the first 97 of 480 units: the left-hand stalls are drawn from x 0 and moved this far right.
 export const LEFT_SHIFT = 80
+// The fruit mat, candy stand and fish boxes (and their stories) are drawn there too, and moved by these [dx, dy] into the
+// free corner under the agent market: the fish boxes beside the fruit parasol, the mat below them, the candy stand at the bottom.
+export const FRUIT_AT = [-24, 130], CANDY_AT = [-20, 136], FISH_AT = [24, -35]
+export const moved = ([dx, dy], svg) => `<g transform="translate(${dx},${dy})">${svg}</g>`
 
 // ---------- the ground ----------
 export function ground() {
@@ -26,18 +30,16 @@ const VENDOR = {
 }
 export function stalls() {
   let s = ''
-  const m1 = s.length // the left-hand stalls sit clear of the app's sidebar
   // 1 fruit mat
-  s += still(VENDOR.fruit, 46, 52) + rect(28, 50, 62, 36, '#3b6fb5') + rect(29, 51, 60, 34, '#4c82c4')
-  s += grids([[38, 62, C.m, C.q], [50, 62, C.D, C.G], [62, 62, C.y, C.G], [76, 62, C.R, C.D], [44, 78, C.G, C.L], [58, 78, C.m, C.y], [72, 78, C.D, C.R]]
-    .map(b => basket(...b)))
+  s += moved(FRUIT_AT, still(VENDOR.fruit, 46, 52) + rect(28, 50, 62, 36, '#3b6fb5') + rect(29, 51, 60, 34, '#4c82c4') +
+    grids([[38, 62, C.m, C.q], [50, 62, C.D, C.G], [62, 62, C.y, C.G], [76, 62, C.R, C.D], [44, 78, C.G, C.L], [58, 78, C.m, C.y], [72, 78, C.D, C.R]]
+      .map(b => basket(...b))))
   // 2 candy stand
-  s += still(VENDOR.candy, 42, 104) + rect(24, 104, 38, 4, '#a07040') + rect(24, 108, 38, 12, C.t) + rect(24, 108, 38, 1, '#f0c878')
-  s += grids([[29, C.D], [36, C.y], [43, C.G], [50, C.c], [57, C.i]].map(([x, f]) => [['.zz.', 'z11z', 'z11z', 'zzzz'], { 1: f }, x - 2, 100]))
+  s += moved(CANDY_AT, still(VENDOR.candy, 42, 104) + rect(24, 104, 38, 4, '#a07040') + rect(24, 108, 38, 12, C.t) + rect(24, 108, 38, 1, '#f0c878') +
+    grids([[29, C.D], [36, C.y], [43, C.G], [50, C.c], [57, C.i]].map(([x, f]) => [['.zz.', 'z11z', 'z11z', 'zzzz'], { 1: f }, x - 2, 100])))
   // 3 fish boxes
-  s += still(VENDOR.fish, 44, 184) + rect(20, 184, 22, 12, C.z) + rect(21, 185, 20, 10, '#e3f1f6') + rect(46, 184, 22, 12, C.z) + rect(47, 185, 20, 10, '#e3f1f6')
-  s += grids([[27, 188], [34, 192], [53, 188]].map(([x, y]) => [FISH_ROWS, FISH_MAP, x - 3, y - 1]))
-  s = s.slice(0, m1) + `<g transform="translate(${LEFT_SHIFT},0)">` + s.slice(m1) + '</g>'
+  s += moved(FISH_AT, still(VENDOR.fish, 44, 184) + rect(20, 184, 22, 12, C.z) + rect(21, 185, 20, 10, '#e3f1f6') + rect(46, 184, 22, 12, C.z) + rect(47, 185, 20, 10, '#e3f1f6') +
+    grids([[27, 188], [34, 192], [53, 188]].map(([x, y]) => [FISH_ROWS, FISH_MAP, x - 3, y - 1])))
   // 4 phở: cook behind a pot, a low table, diners
   s += still(VENDOR.cook, 432, 60, true)
   s += at(422, 64, disc(7, '#5a5a5a', '#5a5a5a', 1, 0.6)) + at(422, 63, disc(6, '#c98a3a', '#c98a3a', 1, 0.5)) + rect(414, 64, 16, 6, '#4a4a4a')
@@ -75,8 +77,8 @@ export function stalls() {
 // the two big parasols share one drawing, colored by --u and --v (never dimmed at night)
 export const PARASOL = `<g id="pa">${disc(18, 'var(--u)', 'var(--v)', 8, 0.5)}</g>`
 export function canopies() {
-  return `<g transform="translate(${LEFT_SHIFT},0)">` + rect(44, 24, 1, 28, C.g) + `<use x="44" y="24" style="--u:#d2452f;--v:#f2efe6" href="#pa"/>` +
-    rect(62, 94, 1, 10, C.g) + at(62, 94, disc(11, '#e8c23a', '#d93a7c', 6, 0.5)) + '</g>' +
+  return moved(FRUIT_AT, rect(44, 24, 1, 28, C.g) + `<use x="44" y="24" style="--u:#d2452f;--v:#f2efe6" href="#pa"/>`) +
+    moved(CANDY_AT, rect(62, 94, 1, 10, C.g) + at(62, 94, disc(11, '#e8c23a', '#d93a7c', 6, 0.5))) +
     rect(446, 30, 1, 30, C.g) + `<use x="446" y="30" style="--u:#2f8f86;--v:#f2efe6" href="#pa"/>`
 }
 
