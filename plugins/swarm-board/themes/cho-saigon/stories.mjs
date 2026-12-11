@@ -264,7 +264,11 @@ export function stories() {
   if (MODE !== 'normal') {
     const militia = who('helmet', '#7a8a3e', C.d, '#5a6b2e')
     const wave = blink(rect(4, -10, 1, 6, C.k), [[0, 50]], 0.5) + blink(rect(4, -5, 4, 1, C.k), [[50, 100]], 0.5) + rect(3, -5, 1, 1, C.R)
-    const guard = (track, delay) => walker(militia, { track, dur: OUT_DUR, once: true, carry: bob(wave, -1, 0.5, delay), shows: [[bubble('bang'), [[10, 40]]]] })
+    // a soft golden halo behind each, slowly pulsing, so the eye finds them in the crowd
+    const halo = cls(anim('animation:@ 1.6s ease-in-out infinite', '50%{opacity:.5}'),
+      '<g><ellipse cy="-6" rx="9" ry="11" fill="#ffd84a" opacity=".4"/><ellipse cy="-6" rx="6" ry="8" fill="#fff4b0" opacity=".75"/></g>')
+    const lit = { ...militia, fw: halo + militia.fw, bw: halo + militia.bw }
+    const guard = (track, delay) => walker(lit, { track, dur: OUT_DUR, once: true, carry: bob(wave, -1, 0.5, delay), shows: [[bubble('bang'), [[10, 40]]]] })
     const left = [[0, 282, -14, 'l'], [55, 282, 140, 'l'], [100, 170, 146, 'l']]
     const right = [[0, 298, -14, 'r'], [55, 298, 140, 'r'], [85, 390, 146, 'r'], [100, 408, 146, 'r']]
     const home = side => [[0, ...side.at(-1).slice(1, 3), 'u'], ...(side === right ? [[15, 390, 146, 'u']] : []), [100, side[0][1], -14, 'u']]
