@@ -16,6 +16,9 @@ people({
         ['....hh....', '...hhhh...', '..hhhhhh..', 'HHHHHHHHHH', '...aaaa...', '...ssss...']],
       bun: [['....aa....', '...aaaa...', '..aasssa..', '..assksk..', '..asssss..', '...ssMs...'],
         ['....aa....', '...aaaa...', '..aaaaaa..', '..aaaaaa..', '...aaaa...', '...ssss...']],
+      // a pith helmet (mũ cối) in the top's color with a brim in a, as the dân phòng wear
+      helmet: [['...tttt...', '..tttttt..', '..tttttt..', '.aaaaaaaa.', '...sksks..', '...ssMs...'],
+        ['...tttt...', '..tttttt..', '..tttttt..', '.aaaaaaaa.', '...kkkk...', '...ssss...']],
     },
     torso: ['..tttttt..', '.stttttts.', '.stttttts.'],
     shorts: ['..llllll..'],

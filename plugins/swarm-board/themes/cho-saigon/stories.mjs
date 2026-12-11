@@ -259,5 +259,17 @@ export function stories() {
   // a stray dog on its rounds, sniffing
   s += central(o => actor({ ...o, front: DOG('#c9a466') }), { track: [[0, 330, 300, 'r'], [30, 330, 160, 'r'], [36, 330, 160, 'l'], [40, 330, 160, 'r'], [50, 330, 160, 'l'], [80, 260, 80, 'r'], [100, 330, 300, 'r']], dur: 30, delay: -10 })
 
+  // X. two dân phòng (neighbourhood militia) come down from the road and wave the crowd aside, stand guard at the
+  // edges of the cleared middle while it lasts, and go back up the road when the crowd returns
+  if (MODE !== 'normal') {
+    const militia = who('helmet', '#7a8a3e', C.d, '#5a6b2e')
+    const wave = blink(rect(4, -10, 1, 6, C.k), [[0, 50]], 0.5) + blink(rect(4, -5, 4, 1, C.k), [[50, 100]], 0.5) + rect(3, -5, 1, 1, C.R)
+    const guard = (track, delay) => walker(militia, { track, dur: OUT_DUR, once: true, carry: bob(wave, -1, 0.5, delay), shows: [[bubble('bang'), [[10, 40]]]] })
+    const left = [[0, 282, -14, 'l'], [55, 282, 140, 'l'], [100, 170, 146, 'l']]
+    const right = [[0, 298, -14, 'r'], [55, 298, 140, 'r'], [85, 390, 146, 'r'], [100, 408, 146, 'r']]
+    const home = side => [[0, ...side.at(-1).slice(1, 3), 'u'], ...(side === right ? [[15, 390, 146, 'u']] : []), [100, side[0][1], -14, 'u']]
+    s += MODE === 'out' ? guard(left, 0) + guard(right, -0.25) : guard(home(left), 0) + guard(home(right), -0.25)
+  }
+
   return s
 }

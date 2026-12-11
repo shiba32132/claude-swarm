@@ -4,7 +4,7 @@ import expected from './__fixtures__/parity.expected.js'
 import parityLog from './__fixtures__/parity.jsonl.js'
 import { checkColors } from './make-colors.js'
 import { backdrop as backdropSvg, build, labSvg, marketSvg } from './register'
-import { SCENE_MS } from './scene.js'
+import { SCENE_BACK, SCENE_MS, SCENE_NORMAL, SCENE_OUT } from './scene.js'
 
 const NOW = 1_800_000_000_000
 const LOG = [
@@ -338,6 +338,13 @@ test('each theme\'s backdrop stays under its budget, every mode and every slot b
   for (const [id, budget] of BUDGETS) for (const shown of ['normal', 'out', 'back'] as const) {
     for (const busy of [[], SLOTS, SLOTS.slice(0, 4), null]) expect(backdropSvg(shown, busy, id).source.length).toBeLessThan(budget)
   }
+})
+
+test('two dân phòng in olive green clear the middle in out and leave in back; the normal market has none', () => {
+  const militia = /style="--t:#7a8a3e;--a:#5f7034"/g
+  expect(SCENE_OUT.match(militia)).toHaveLength(2)
+  expect(SCENE_BACK.match(militia)).toHaveLength(2)
+  expect(SCENE_NORMAL).not.toMatch(militia)
 })
 
 test('marketSvg(): a seller per idle slot, small and pure vector, drawn from the scene\'s own sprites', () => {
