@@ -7,6 +7,7 @@ import { DEF, MIL } from './palette.js'
 import { SCENE_BACK, SCENE_MS, SCENE_NORMAL, SCENE_OUT } from './scene.js'
 import * as LAB from './scene-milwaukee-lab.js'
 import * as LAB_SIDEBAR from './scene-milwaukee-lab-sidebar.js'
+import { sticker, TOOLS } from './tool-stickers.js'
 
 // Reads the event log written by the swarm hook (~/.claude/swarm/events.jsonl), plus the other machines'
 // events the shared queue's sync.js copies to remote-events.jsonl, and draws agent status + task history
@@ -387,6 +388,38 @@ const MIL_COLORS: ThemeSetArgs['colors'] = {
       'bg-assistant-message': '#141416bf', 'text-assistant-message': '#f3ead8' },
   },
 }
+// Claude's reply: a rounded glass box with a tool sticker on its top-left corner and a red corner at the bottom
+// right. The sticker and the red corner sit in the corners of the 9-slice, so they draw once whatever the box's size;
+// the words keep a left gutter clear of the sticker, and a one-line reply is still as tall as the two corners.
+const GLASS = 'M17 5H116A12 12 0 0 1 128 17V84A12 12 0 0 1 116 96H17A12 12 0 0 1 5 84V17A12 12 0 0 1 17 5Z'
+const RED_CORNER = 'M98 96H116A12 12 0 0 0 128 84V81L123.5 85.5V84A7.5 7.5 0 0 1 116 91.5H102.5Z' // cut at both ends
+const SLASHES = 'M93 91.5H96.5L99.5 88.5H96ZM87.5 91.5H91L94 88.5H90.5Z'
+const HAIRLINE = 'M123.5 85.5V84A7.5 7.5 0 0 1 116 91.5H102.5' // keeps the red corner apart from the lab's red floor
+const replyRule = (grid: readonly string[], tilt: number): ThemeMessageRule => ({
+  backgroundColor: 'bg-assistant-message',
+  color: 'text-assistant-message',
+  paddingTop: 13,
+  paddingBottom: 13,
+  paddingLeft: 46,
+  paddingRight: 16,
+  fill: {
+    vector: {
+      viewBox: [128, 96],
+      slice: [36, 42, 14, 44],
+      paths: [
+        { d: GLASS, color: 'bg-assistant-message' },
+        { d: RED_CORNER + SLASHES, color: '#db011c' },
+        { d: HAIRLINE, strokeWidth: 1, color: '#ffffff' },
+        ...sticker(grid, 22, 17.5, 2, tilt),
+      ],
+    },
+  },
+})
+// A rule list holds 4 rules and each reply keeps one: every time the look goes on, 4 of the 20 tools, tilted either way.
+const replyRules = () => {
+  const tools = [...TOOLS]
+  return [-6, 5, -4, 7].map(tilt => replyRule(tools.splice(Math.floor(Math.random() * tools.length), 1)[0]!.grid, tilt))
+}
 // both floor plans wear the same look; only the backdrop's scene differs
 const milBase = (scene: string): ThemeSetArgs => ({ colors: MIL_COLORS, backdrop: { scene, glass: { blur: 0, opacity: 0 } } })
 const milLook = (scene: string): ThemeSetArgs => ({
@@ -394,7 +427,7 @@ const milLook = (scene: string): ThemeSetArgs => ({
   style: {
     Text: { fontSize: 16, lineHeight: 24, fontWeight: 'semibold' },
     Heading: { fontWeight: 'bold' },
-    AssistantMessage: { backgroundColor: 'bg-assistant-message', color: 'text-assistant-message', radius: 4, paddingX: 10, paddingY: 6 },
+    AssistantMessage: replyRules(),
     UserMessage: { backgroundColor: 'bg-user-message', color: 'text-user-message', radius: 2, paddingX: 12, shadow: { x: 3, y: 3, blur: 0, color: '#1c1c1c55' } },
     ToolUse: { fontFamily: ['mono'], backgroundColor: 'bg-assistant-message', color: 'text-assistant-message', radius: 0, paddingX: 8 },
   },
@@ -402,9 +435,10 @@ const milLook = (scene: string): ThemeSetArgs => ({
 
 // The themes a session can pick (/swarm-board theme, the ▾ picker by the shoo icon). `look` is set, or `base` on an
 // older build that refuses `style`; a theme with no look (none) leaves the app's own look: picking it clears the theme.
+// `look` is a function so the lab picks its reply stickers anew each time it goes on.
 // `scene` is what the theme's Backdrop draws: its scene in each mode, their alt texts, and the agents drawn over it.
 type Scene = { modes: Record<MarketMode, string>; alt: Record<MarketMode, string>; agents: (busy: readonly string[], shown: MarketMode) => string; agentsAlt: string }
-type Theme = { id: string; label: string; aliases: string[]; look?: ThemeSetArgs; base?: ThemeSetArgs; scene?: Scene }
+type Theme = { id: string; label: string; aliases: string[]; look?: () => ThemeSetArgs; base?: ThemeSetArgs; scene?: Scene }
 const SAIGON: Scene = {
   modes: { normal: SCENE_NORMAL, out: SCENE_OUT, back: SCENE_BACK },
   alt: {
@@ -428,9 +462,9 @@ const milScene = (m: { SCENE_NORMAL: string; SCENE_OUT: string; SCENE_BACK: stri
   agentsAlt: 'in the top-right corner a desk for each of the swarm\'s agents, the agent typing there while it works and chatting in the hall otherwise',
 })
 const THEMES: Theme[] = [
-  { id: 'cho-saigon', label: 'Chợ Sài Gòn', aliases: ['saigon'], look: LOOK, base: BASE, scene: SAIGON },
-  { id: 'milwaukee-lab', label: 'Milwaukee Lab', aliases: ['milwaukee', 'mil'], look: milLook('milwaukee-lab'), base: milBase('milwaukee-lab'), scene: milScene(LAB, -40) },
-  { id: 'milwaukee-lab-sidebar', label: 'Milwaukee Lab · sidebar', aliases: ['mil-sidebar'], look: milLook('milwaukee-lab-sidebar'),
+  { id: 'cho-saigon', label: 'Chợ Sài Gòn', aliases: ['saigon'], look: () => LOOK, base: BASE, scene: SAIGON },
+  { id: 'milwaukee-lab', label: 'Milwaukee Lab', aliases: ['milwaukee', 'mil'], look: () => milLook('milwaukee-lab'), base: milBase('milwaukee-lab'), scene: milScene(LAB, -40) },
+  { id: 'milwaukee-lab-sidebar', label: 'Milwaukee Lab · sidebar', aliases: ['mil-sidebar'], look: () => milLook('milwaukee-lab-sidebar'),
     base: milBase('milwaukee-lab-sidebar'), scene: milScene(LAB_SIDEBAR, 0) },
   { id: 'none', label: 'Không theme', aliases: [] },
 ]
@@ -500,7 +534,7 @@ async function wear($: EngineInterface, t: Theme) {
     return
   }
   try {
-    await $.theme.set(t.look)
+    await $.theme.set(t.look())
     styles = 'on'
   } catch (err) {
     styles = `off (${String(err)})`

@@ -879,3 +879,42 @@ test('milwaukee-lab-sidebar is the same lab for an open sidebar: its own scene, 
   // the two plans differ: the even one centres the hall
   expect(backdropSvg('normal', null, 'milwaukee-lab').source).not.toBe(backdropSvg('normal', null, 'milwaukee-lab-sidebar').source)
 })
+
+test('the lab\'s replies: up to 4 rounded-glass rules, each with its own tool sticker, picked anew each time the look goes on', async ($, on) => {
+  const sets: ThemeSetArgs[] = []
+  quiet(on, true)
+  mock.clock(on)
+  on('theme.set', (_, e) => (sets.push(e), { value: { isDrawn: true, requestId: 'r' } }) as never)
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  const stickers = new Set<string>()
+  for (let i = 0; i < 6; i++) {
+    await run($, i % 2 ? 'theme mil-sidebar' : 'theme mil')
+    const rules = sets.at(-1)?.style?.AssistantMessage as ThemeMessageRule[]
+    expect(Array.isArray(rules) && rules.length >= 1 && rules.length <= 4).toBe(true)
+    // the glass, the red corner and its hairline come first, then the sticker
+    const drawn = rules.map(r => JSON.stringify(r.fill?.vector?.paths.slice(3)))
+    expect(new Set(drawn).size).toBe(rules.length) // 4 different tools
+    for (const r of rules) {
+      expect(r).toMatchObject({ backgroundColor: 'bg-assistant-message', color: 'text-assistant-message' })
+      const v = r.fill?.vector
+      expect(v?.paths.length).toBeLessThanOrEqual(64)
+      expect(v?.paths[0]).toMatchObject({ color: 'bg-assistant-message' }) // the glass follows light and dark
+      // the ranges $.theme.set holds a look to (the test kit's theme.set checks none): slices and paddings 0 to 48
+      const slice = v?.slice as readonly number[]
+      expect([...slice, r.paddingTop, r.paddingRight, r.paddingBottom, r.paddingLeft].every(n => n! >= 0 && n! <= 48)).toBe(true)
+      // every sticker point stays inside the top-left slice, clear of the words' left gutter
+      const [top, , , left] = slice
+      for (const p of v!.paths.slice(3)) {
+        const n = (p as { d: string }).d.match(/-?[\d.]+/g)!.map(Number)
+        for (let j = 0; j < n.length; j += 2) {
+          expect(n[j]! >= 0 && n[j]! <= left! && n[j]! <= r.paddingLeft!).toBe(true)
+          expect(n[j + 1]! >= 0 && n[j + 1]! <= top!).toBe(true)
+        }
+      }
+      // a one-line reply is still as tall as the top and bottom slices
+      expect(r.paddingTop! + 24 + r.paddingBottom!).toBeGreaterThanOrEqual(top! + slice[2]!)
+    }
+    drawn.forEach(d => stickers.add(d))
+  }
+  expect(stickers.size).toBeGreaterThan(4) // not the same 4 every time
+})
