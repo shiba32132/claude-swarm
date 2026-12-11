@@ -369,8 +369,9 @@ function outline(cells: Set<string>): number[][][] {
   return loops
 }
 
-// One tool as a sticker, as fill paths: the cell `px` points wide, centred on cx, cy and turned `deg` degrees.
-export function sticker(grid: readonly string[], cx: number, cy: number, px: number, deg: number, edge = PAL.R!): Path[] {
+// One tool as a sticker, as fill paths: the cell `px` points wide, centred on cx, cy and turned `deg` degrees; its
+// letters are `pal`'s colors (the market's goods bring their own).
+export function sticker(grid: readonly string[], cx: number, cy: number, px: number, deg: number, edge = PAL.R!, pal = PAL): Path[] {
   const w = Math.max(...grid.map(r => r.length)), h = grid.length
   const cos = Math.cos(deg * Math.PI / 180), sin = Math.sin(deg * Math.PI / 180)
   const at = (x: number, y: number, dx = 0, dy = 0) => {
@@ -390,6 +391,6 @@ export function sticker(grid: readonly string[], cx: number, cy: number, px: num
   return [
     { d: path(die, 0.8, 1.2), color: '#1c1c1c' }, // a hard shadow: a translucent color would count as see-through
     { d: path(die), color: edge },
-    ...[...byColor].map(([ch, cells]) => ({ d: path(cells), color: PAL[ch]! })),
+    ...[...byColor].map(([ch, cells]) => ({ d: path(cells), color: pal[ch]! })),
   ]
 }

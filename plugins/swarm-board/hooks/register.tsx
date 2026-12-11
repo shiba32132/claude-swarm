@@ -7,6 +7,7 @@ import { DEF, MIL } from './palette.js'
 import { SCENE_BACK, SCENE_MS, SCENE_NORMAL, SCENE_OUT } from './scene.js'
 import * as LAB from './scene-milwaukee-lab.js'
 import * as LAB_SIDEBAR from './scene-milwaukee-lab-sidebar.js'
+import { GOODS, GOODS_PAL } from './market-stickers.js'
 import { sticker, TOOLS } from './tool-stickers.js'
 
 // Reads the event log written by the swarm hook (~/.claude/swarm/events.jsonl), plus the other machines'
@@ -316,12 +317,15 @@ export function labSvg(busy: readonly string[], shown: MarketMode = 'normal', ha
 // ---------- the cho-saigon look ----------
 // Warm market daylight, and a lantern-lit night market in dark mode.
 const made = makeColors(DEF)
-// The person's bubble: mango by day, a lantern-lit brown at night (makeColors doesn't take these four).
+// The person's bubble: mango by day, a lantern-lit brown at night; Claude's reply plate: a lantern brown, darker at night
+// (makeColors doesn't take these eight).
 const colors = {
   ...made.theme,
   inputs: {
-    light: { ...made.theme.inputs.light, 'bg-user-message': '#f7d98b', 'text-user-message': '#2a1c14' },
-    dark: { ...made.theme.inputs.dark, 'bg-user-message': '#3d3226', 'text-user-message': '#f3ead8' },
+    light: { ...made.theme.inputs.light, 'bg-user-message': '#f7d98b', 'text-user-message': '#2a1c14',
+      'bg-assistant-message': '#3a2a1e', 'text-assistant-message': '#ffffff' },
+    dark: { ...made.theme.inputs.dark, 'bg-user-message': '#3d3226', 'text-user-message': '#f3ead8',
+      'bg-assistant-message': '#241a12', 'text-assistant-message': '#f3ead8' },
   },
 } as const
 
@@ -364,15 +368,22 @@ const BASE: ThemeSetArgs = {
   // Keep the scene sharp and visible everywhere, sidebar included: clear glass, no blur.
   backdrop: { scene: SCENE, glass: { blur: 0, opacity: 0 } },
 }
-const LOOK: ThemeSetArgs = {
+// Claude's reply: the lab's plate (messageRule, below) in lantern brown, with a parasol-red corner and one of the market's
+// goods stuck on its top-left corner; the crowd still steps aside while the words appear. A function, so the goods are
+// picked anew each time the look goes on.
+const PARASOL = '#d2452f'
+// the goods' die-cut edge: a rattan tan, the lightest warm tone that keeps 3:1 against white and cream words
+const GOODS_EDGE = '#a08060'
+const marketLook = (): ThemeSetArgs => ({
   ...BASE,
   style: {
     Heading: { fontFamily: ['mono'], fontWeight: 'bold' },
     UserMessage: CAT_BUBBLE,
-    // Claude's words sit straight on the market: the crowd steps aside while they appear.
-    ToolUse: { fontFamily: ['mono'], radius: 0, paddingX: 8 },
+    AssistantMessage: messageRules('assistant', PARASOL, GOODS, GOODS_EDGE, GOODS_PAL),
+    // the tool row on the same plate, rounded like the replies
+    ToolUse: { fontFamily: ['mono'], backgroundColor: 'bg-assistant-message', color: 'text-assistant-message', radius: 8, paddingX: 10 },
   },
-}
+})
 
 // ---------- the milwaukee-lab look ----------
 // Concrete greys and Milwaukee red; the person's message is a red block with white words (a deep red at night).
@@ -393,12 +404,13 @@ const MIL_COLORS: ThemeSetArgs['colors'] = {
 // Claude's reply: a rounded plate with a tool sticker on its top-left corner and a red corner at the bottom
 // right. The sticker and the red corner sit in the corners of the 9-slice, so they draw once whatever the box's size.
 // The sticker is stuck on the corner, hanging over the plate's edge; the words run the full width below it, and a
-// one-line reply is still as tall as the two corners.
+// one-line reply is still as tall as the two corners. The red corner fits a right slice of 32, and the right padding
+// makes a one-word message's box at least as wide as the left and right slices, so short messages keep both corners.
 const GLASS = 'M22 10H116A12 12 0 0 1 128 22V84A12 12 0 0 1 116 96H22A12 12 0 0 1 10 84V22A12 12 0 0 1 22 10Z'
 // a 4-point red band round the bottom-right corner, 3 points inside the plate's edge so the dark rim keeps it apart
 // from the lab's red floor, cut on a slant at both ends, with two slashes before it
-const RED_CORNER = 'M92 93H116A9 9 0 0 0 125 84V70L121 74V84A5 5 0 0 1 116 89H96Z'
-const SLASHES = 'M85 93H89L93 89H89ZM80 93H84L88 89H84Z'
+const RED_CORNER = 'M108 93H116A9 9 0 0 0 125 84V70L121 74V84A5 5 0 0 1 116 89H112Z'
+const SLASHES = 'M101 93H105L109 89H105ZM96 93H100L104 89H100Z'
 // The sticker is upright and drawn 2 points to a pixel, so its pixels stay square and crisp.
 // Both kinds of message wear it: Claude's on the dark plate with a red band, the person's on the red plate with a black
 // band (red on red would vanish).
@@ -406,7 +418,8 @@ type Who = 'assistant' | 'user'
 const ACCENT: Record<Who, `#${string}`> = { assistant: '#db011c', user: '#1c1c1c' }
 // the stickers' die-cut edge: a steel grey, the lightest that keeps 3:1 against white and cream words (white can't)
 const EDGE = '#84848a'
-const messageRule = (who: Who, grid: readonly string[]): ThemeMessageRule => ({
+// One plate: `who`'s message colors, the corner band in `accent`, and `art` (a sticker) on the top-left corner.
+const messageRule = (who: Who, accent: `#${string}`, art: ReturnType<typeof sticker>): ThemeMessageRule => ({
   backgroundColor: `bg-${who}-message`,
   color: `text-${who}-message`,
   // the red plate keeps its hard shadow, so it stands off the lab's red floor (the shadow is never behind the words)
@@ -414,23 +427,26 @@ const messageRule = (who: Who, grid: readonly string[]): ThemeMessageRule => ({
   paddingTop: 37,
   paddingBottom: 13,
   paddingLeft: 16,
-  paddingRight: 16,
+  paddingRight: 48,
   fill: {
     vector: {
       viewBox: [128, 96],
-      slice: [37, 48, 27, 48],
+      slice: [37, 32, 27, 48],
       paths: [
         { d: GLASS, color: `bg-${who}-message` },
-        { d: RED_CORNER + SLASHES, color: ACCENT[who] },
-        ...sticker(grid, 24, 18, 2, 0, EDGE),
+        { d: RED_CORNER + SLASHES, color: accent },
+        ...art,
       ],
     },
   },
 })
-// A rule list holds 4 rules and each reply keeps one: every time the look goes on, 4 of the 20 tools.
-const messageRules = (who: Who) => {
-  const tools = [...TOOLS]
-  return [0, 1, 2, 3].map(() => messageRule(who, tools.splice(Math.floor(Math.random() * tools.length), 1)[0]!.grid))
+// A rule list holds 4 rules and each reply keeps one: every time the look goes on, 4 different stickers of a set (the
+// lab's 20 tools, the market's goods), drawn in the set's palette with an `edge` die-cut.
+const messageRules = (who: Who, accent: `#${string}`, set: readonly { grid: readonly string[] }[], edge: `#${string}`,
+  pal?: Record<string, `#${string}`>) => {
+  const left = [...set]
+  return [0, 1, 2, 3].map(() =>
+    messageRule(who, accent, sticker(left.splice(Math.floor(Math.random() * left.length), 1)[0]!.grid, 24, 18, 2, 0, edge, pal)))
 }
 // both floor plans wear the same look; only the backdrop's scene differs
 const milBase = (scene: string): ThemeSetArgs => ({ colors: MIL_COLORS, backdrop: { scene, glass: { blur: 0, opacity: 0 } } })
@@ -439,8 +455,8 @@ const milLook = (scene: string): ThemeSetArgs => ({
   style: {
     Text: { fontSize: 16, lineHeight: 24, fontWeight: 'semibold' },
     Heading: { fontWeight: 'bold' },
-    AssistantMessage: messageRules('assistant'),
-    UserMessage: messageRules('user'),
+    AssistantMessage: messageRules('assistant', ACCENT.assistant, TOOLS, EDGE),
+    UserMessage: messageRules('user', ACCENT.user, TOOLS, EDGE),
     // the tool row on the same plate, rounded like the replies
     ToolUse: { fontFamily: ['mono'], backgroundColor: 'bg-assistant-message', color: 'text-assistant-message', radius: 8, paddingX: 10 },
   },
@@ -448,7 +464,7 @@ const milLook = (scene: string): ThemeSetArgs => ({
 
 // The themes a session can pick (/swarm-board theme, the ▾ picker by the shoo icon). `look` is set, or `base` on an
 // older build that refuses `style`; a theme with no look (none) leaves the app's own look: picking it clears the theme.
-// `look` is a function so the lab picks its reply stickers anew each time it goes on.
+// `look` is a function so the market and the lab pick their reply stickers anew each time it goes on.
 // `scene` is what the theme's Backdrop draws: its scene in each mode, their alt texts, and the agents drawn over it.
 type Scene = { modes: Record<MarketMode, string>; alt: Record<MarketMode, string>; agents: (busy: readonly string[], shown: MarketMode) => string; agentsAlt: string }
 type Theme = { id: string; label: string; aliases: string[]; look?: () => ThemeSetArgs; base?: ThemeSetArgs; scene?: Scene }
@@ -475,7 +491,7 @@ const milScene = (m: { SCENE_NORMAL: string; SCENE_OUT: string; SCENE_BACK: stri
   agentsAlt: 'in the top-right corner a desk for each of the swarm\'s agents, the agent typing there while it works and chatting in the hall otherwise',
 })
 const THEMES: Theme[] = [
-  { id: 'cho-saigon', label: 'Chợ Sài Gòn', aliases: ['saigon'], look: () => LOOK, base: BASE, scene: SAIGON },
+  { id: 'cho-saigon', label: 'Chợ Sài Gòn', aliases: ['saigon'], look: marketLook, base: BASE, scene: SAIGON },
   { id: 'milwaukee-lab', label: 'Milwaukee Lab', aliases: ['milwaukee', 'mil'], look: () => milLook('milwaukee-lab'), base: milBase('milwaukee-lab'), scene: milScene(LAB, -40) },
   { id: 'milwaukee-lab-sidebar', label: 'Milwaukee Lab · sidebar', aliases: ['mil-sidebar'], look: () => milLook('milwaukee-lab-sidebar'),
     base: milBase('milwaukee-lab-sidebar'), scene: milScene(LAB_SIDEBAR, 0) },
@@ -699,7 +715,7 @@ export const register: Register = on => {
     const busy = await read($, market)
     const theme = `market: ${busy ? `${busy.length} busy` : 'no swarm log'}; backdrop: ${backdropSeen || 'never drawn here'}; ` +
       `theme: ${(await current($)).id}; message styles: ${styles}`
-    return { text: r.isPlaced ? `Swarm pane opened (0.4.4). ${theme}` : `Swarm pane not placed (0.4.4): ${r.reason}. ${theme}` }
+    return { text: r.isPlaced ? `Swarm pane opened (0.4.5). ${theme}` : `Swarm pane not placed (0.4.5): ${r.reason}. ${theme}` }
   })
 
   on('ui.render', { component: 'Pane' }, async ($, e) => {
