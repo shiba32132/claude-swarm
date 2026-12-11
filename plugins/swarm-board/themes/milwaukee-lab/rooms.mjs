@@ -6,7 +6,7 @@ import { L } from './layout.mjs'
 import { MARK, RING } from './logo-paths.mjs'
 
 // An upside-down U of rooms (layout.mjs gives the walls): top row Drop Test | Manual | Auto Performance | Agent Room,
-// left column Wet over Loud, right column the hall's snack nook, Battery & Thermal, Torque & Calibration; the hall fills
+// left column Wet over Loud, right column the hall's nook, Battery & Thermal, Torque & Calibration; the hall fills
 // the middle. Each room's contents are drawn at SIDEBAR's places and moved by the layout's dx.
 export const logoAt = () => ({ x: 280 + L.dx.hall, y: 202 })
 const move = (dx, svg) => at(dx, 0, svg)
@@ -30,15 +30,22 @@ export function floors() {
     grid(['g.'.repeat(fw / 2), '.g'.repeat(fw / 2), 'g.'.repeat(fw / 2)], {}, f0, 203) + grid(Array.from({ length: 46 }, (_, i) => (i % 2 ? '.g.' : 'g.g')), {}, C2 - 6, 209)
   return s
 }
+// the doors' middles: on the hall's glass, the drop test | manual side door, and the agent room's (hooks/register.tsx)
+export function doors() {
+  const { left: C2, drop: D, hr: HR, dx } = L
+  const lx = C2 - 1, rx = HR + 1
+  return { wet: [lx, 140], loud: [lx, 244], manual: [206 + dx.manual, 105], auto: [289 + dx.auto, 105], battery: [rx, 182], torque: [rx, 258],
+    nook: [438 + dx.right, 150], entrance: [logoAt().x, 300], drop: [D - 1, 90], agents: [436, 104] }
+}
 // the walls between rooms (dark), and along the hall glass partitions with doors (posts either side)
 export function walls() {
-  const { left: C2, drop: D, ma: MA, hr: HR, dx } = L
-  const lx = C2 - 1, rx = HR + 1, md = 206 + dx.manual, ad = 289 + dx.auto, bd = 438 + dx.right, ex = logoAt().x
+  const { left: C2, drop: D, ma: MA, hr: HR } = L
+  const d = doors(), lx = d.wet[0], rx = d.battery[0], md = d.manual[0], ad = d.auto[0], bd = d.nook[0], ex = d.entrance[0]
   const wl = `M0 15h480v2h-480zM${D - 2} 16h2v89h-2zM${C2 - 2} 105h2v195h-2zM${MA - 2} 16h2v89h-2zM328 16h2v89h-2zM0 104h${HR}v2h-${HR}zM0 199h${C2}v2h-${C2}z` +
     `M${HR} 149h${480 - HR}v2h-${480 - HR}zM${HR} 224h${480 - HR}v2h-${480 - HR}zM${HR} 150h2v150h-2zM478 16h2v284h-2z`
   // the doors: [x, y] at their middle, on the hall's glass
-  const doors = [[lx, 140], [lx, 244], [md, 105], [ad, 105], [rx, 182], [rx, 258], [bd, 150], [ex, 300]]
-  const posts = doors.map(([x, y]) => (x === lx || x === rx ? `M${x - 1} ${y - 7}h2v2h-2zm0 12h2v2h-2z` : `M${x - 7} ${y - 1}h2v2h-2zm12 0h2v2h-2z`)).join('')
+  const glassDoors = [d.wet, d.loud, d.manual, d.auto, d.battery, d.torque, d.nook, d.entrance]
+  const posts = glassDoors.map(([x, y]) => (x === lx || x === rx ? `M${x - 1} ${y - 7}h2v2h-2zm0 12h2v2h-2z` : `M${x - 7} ${y - 1}h2v2h-2zm12 0h2v2h-2z`)).join('')
   const glass = `M${lx} 106V133m0 14V237m0 14V300M${C2 + 1} 105H${md - 7}m14 0H${ad - 7}m14 0H330M${rx} 150V175m0 14V251m0 14V300M${HR + 2} 150H${bd - 7}m14 0H478`
   return `<path class="wl" d="${wl}"/><path class="gl" fill="none" d="${glass}"/>` +
     `<path class="dr" d="M${lx - 1} 133h2v14h-2zM${lx - 1} 237h2v14h-2zM${md - 7} 104h14v2h-14zM${ad - 7} 104h14v2h-14zM${rx - 1} 175h2v14h-2zM${rx - 1} 251h2v14h-2zM${bd - 7} 149h14v2h-14zM${ex - 12} 298h24v2h-24z"/>` +
@@ -101,8 +108,7 @@ export function props() {
   for (const x of [404, 434]) r += grids([[['GGGGGGGGGGGG', 'GkkkkkkkkkkG', 'Gkyyyyykkx.G', 'GkkkkkkkkkkG', 'GGGGGGGGGGGG', '.....GG.....', '.....GG.....', '....GGGG....'], {}, x, 240]])
   s += move(dx.right, r + grids([[['xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', 'gggggggggggggggggggggggggggggggggggggggggggggggggggggggg', 'G.....................................................G'], {}, 412, 276],
     [['RRRk..RRk...kRRRRx..RRRk'], {}, 420, 275], [['zzzzzzzzzzzz', 'zzzzzzzzzqzz', 'zzzzzzzqzqzz', 'zzqzzqzqzzzz', 'zqzqqzzzzzzz', 'zzzzzzzzzzzz'], {}, 462, 238]]))
-  // the snack nook (hooks/register.tsx draws it again, with the idle agents) and the agent room's empty desks
-  s += `<use x="${NOOK.x}" y="${NOOK.y}" href="#lnk"/>`
+  // the agent room's empty desks (hooks/register.tsx draws the room again, with its agents)
   s += '<g style="--u:#8a8d92">'
   for (let i = 0; i < 9; i++) s += `<use x="${ROOM.x + (i % 3) * 50}" y="${ROOM.y + Math.floor(i / 3) * 29}" href="#ldk"/>`
   s += '</g>'

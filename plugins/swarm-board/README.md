@@ -28,8 +28,9 @@ market, the last backdrop drawn, the session's theme and whether the message sty
 
 The second theme, **milwaukee-lab**, is a tool test lab seen from above: drop, wet, loud, manual and automated test
 rooms, battery and torque labs, around a red central hall with the company's logo (white by day, tone on tone at night).
-Its top-right **agent room** has a desk and role plate per slot: an agent types at its desk while it works and stands
-at the snack table in the hall otherwise. It comes on two floor plans, since the app does not tell the plugin whether the sidebar is open:
+Its top-right **agent room** has a desk and role plate per slot: an agent types at its desk while it works and chats
+in the hall otherwise. While Claude's text appears the crew walks through the doors into the side rooms and the idle
+agents to their desks. It comes on two floor plans, since the app does not tell the plugin whether the sidebar is open:
 `milwaukee-lab` (even, for a closed sidebar) and `milwaukee-lab-sidebar` (`mil-sidebar`; the left rooms' contents kept
 clear of an open sidebar). Both are built from `themes/milwaukee-lab/` into `hooks/scene-milwaukee-lab*.ts`.
 

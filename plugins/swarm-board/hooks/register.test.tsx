@@ -755,14 +755,15 @@ test('a refused theme clear does not break the pick: the reason shows in /swarm-
 })
 
 // ---------- milwaukee-lab ----------
-test('labSvg(): a desk and role plate per slot; busy agents type at their desks, idle ones stand in the snack nook', () => {
+test('labSvg(): a desk and role plate per slot; busy agents type at their desks, idle ones chat in the hall', () => {
   const idle = labSvg([])
   const busy = labSvg(SLOTS)
   const some = labSvg(['Lead', 'Coder 1', 'Reviewer 2', 'UX'])
-  for (const svg of [idle, busy, some]) {
+  const walks = (['out', 'back'] as const).flatMap(shown => [labSvg([], shown), labSvg(SLOTS.slice(0, 4), shown, -40)])
+  for (const svg of [idle, busy, some, ...walks]) {
     for (const name of SLOTS) expect(svg).toContain(`>${name}</text>`)
     expect(svg.match(/href="#ldk"/g)).toHaveLength(SLOTS.length)
-    expect(svg).toContain('preserveAspectRatio="xMaxYMin slice"') // anchored top-right, never cropped there
+    expect(svg).toContain('preserveAspectRatio="xMidYMid slice"') // sliced like the scene, so it sits on it
     expect(svg.match(/href="[^"]*"/g)?.every(h => /^href="#\w+"$/.test(h))).toBe(true)
     expect(/url\(|data:|<image|&#|<style|<\?|\\\\|xlink/.test(svg)).toBe(false)
   }
@@ -773,11 +774,20 @@ test('labSvg(): a desk and role plate per slot; busy agents type at their desks,
   expect(count(busy, /href="#l[ib]\d"/g)).toBe(0)
   expect(count(some, /href="#lw\d"/g)).toBe(4)
   expect(count(some, /href="#l[ib]\d"/g)).toBe(5)
+  // the hall's offset moves the groups by the logo, not the nook's under the room
+  const spots = (svg: string) => [...svg.matchAll(/<use x="(\d+)" y="(\d+)"/g)].map(([, x, y]) => `${x},${y}`)
+  expect(spots(labSvg([], 'normal', -40)).slice(0, 4)).toEqual(['454,130', '466,127', '150,188', '162,192'])
+  // while the chat's text appears the idle ones walk to their desks (one pose at the end each), and back to the hall
+  for (const svg of walks) {
+    expect(count(svg, /class="lr"/g)).toBe(count(svg, /<g transform="translate\(\d+,\d+\)"><g class="lm"/g))
+    expect(count(svg, /class="lm"/g)).toBeGreaterThan(0)
+  }
+  expect(count(walks[0]!, /class="lr"[^>]*href="#li\d"/g)).toBe(SLOTS.length) // standing beside the desk, facing us
   // every drawing it uses is in every mode of the scene
   for (const shown of ['normal', 'out', 'back'] as const) {
     for (const theme of ['milwaukee-lab', 'milwaukee-lab-sidebar']) {
       const scene = backdropSvg(shown, null, theme).source
-      for (const [, id] of (idle + busy).matchAll(/href="#(\w+)"/g)) expect(scene).toContain(`id="${id}"`)
+      for (const [, id] of (idle + busy + walks.join('')).matchAll(/href="#(\w+)"/g)) expect(scene).toContain(`id="${id}"`)
     }
   }
 })
@@ -826,7 +836,7 @@ test('the ▾ picker lists Milwaukee Lab and picks it', async ($, on) => {
   await ui.unmount()
 })
 
-test('on milwaukee-lab the swarm log\'s busy agents type at their desks and the idle ones stand in the nook; cho-saigon, milwaukee-lab, none in order', async ($, on) => {
+test('on milwaukee-lab the swarm log\'s busy agents type at their desks and the idle ones chat in the hall; cho-saigon, milwaukee-lab, none in order', async ($, on) => {
   quiet(on, true)
   mock.clock(on)
   const calls = themeCalls(on)
@@ -868,4 +878,43 @@ test('milwaukee-lab-sidebar is the same lab for an open sidebar: its own scene, 
   expect(sets.at(-1)?.colors).toEqual(sets.at(-2)?.colors)
   // the two plans differ: the even one centres the hall
   expect(backdropSvg('normal', null, 'milwaukee-lab').source).not.toBe(backdropSvg('normal', null, 'milwaukee-lab-sidebar').source)
+})
+
+test('the lab\'s replies: up to 4 rounded-glass rules, each with its own tool sticker, picked anew each time the look goes on', async ($, on) => {
+  const sets: ThemeSetArgs[] = []
+  quiet(on, true)
+  mock.clock(on)
+  on('theme.set', (_, e) => (sets.push(e), { value: { isDrawn: true, requestId: 'r' } }) as never)
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  const stickers = new Set<string>()
+  for (let i = 0; i < 6; i++) {
+    await run($, i % 2 ? 'theme mil-sidebar' : 'theme mil')
+    const rules = sets.at(-1)?.style?.AssistantMessage as ThemeMessageRule[]
+    expect(Array.isArray(rules) && rules.length >= 1 && rules.length <= 4).toBe(true)
+    // the glass, the red corner and its hairline come first, then the sticker
+    const drawn = rules.map(r => JSON.stringify(r.fill?.vector?.paths.slice(3)))
+    expect(new Set(drawn).size).toBe(rules.length) // 4 different tools
+    for (const r of rules) {
+      expect(r).toMatchObject({ backgroundColor: 'bg-assistant-message', color: 'text-assistant-message' })
+      const v = r.fill?.vector
+      expect(v?.paths.length).toBeLessThanOrEqual(64)
+      expect(v?.paths[0]).toMatchObject({ color: 'bg-assistant-message' }) // the glass follows light and dark
+      // the ranges $.theme.set holds a look to (the test kit's theme.set checks none): slices and paddings 0 to 48
+      const slice = v?.slice as readonly number[]
+      expect([...slice, r.paddingTop, r.paddingRight, r.paddingBottom, r.paddingLeft].every(n => n! >= 0 && n! <= 48)).toBe(true)
+      // every sticker point stays inside the top-left slice, above the words
+      const [top, , , left] = slice
+      for (const p of v!.paths.slice(3)) {
+        const n = (p as { d: string }).d.match(/-?[\d.]+/g)!.map(Number)
+        for (let j = 0; j < n.length; j += 2) {
+          expect(n[j]! >= 0 && n[j]! <= left!).toBe(true)
+          expect(n[j + 1]! >= 0 && n[j + 1]! <= top! && n[j + 1]! <= r.paddingTop!).toBe(true)
+        }
+      }
+      // a one-line reply is still as tall as the top and bottom slices
+      expect(r.paddingTop! + 24 + r.paddingBottom!).toBeGreaterThanOrEqual(top! + slice[2]!)
+    }
+    drawn.forEach(d => stickers.add(d))
+  }
+  expect(stickers.size).toBeGreaterThan(4) // not the same 4 every time
 })
