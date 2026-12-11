@@ -802,7 +802,14 @@ test('/swarm-board theme milwaukee wears the lab look, and its backdrop draws th
   expect(await run($, 'theme')).toContain('milwaukee-lab (Milwaukee Lab) ← current')
   const look = sets.at(-1)
   expect(look?.backdrop).toEqual({ scene: 'milwaukee-lab', glass: { blur: 0, opacity: 0 } })
-  expect(look?.style?.UserMessage).toMatchObject({ backgroundColor: 'bg-user-message' })
+  // the person's message wears the reply's shape on its own red plate, with black accents
+  const mine = look?.style?.UserMessage as ThemeMessageRule[]
+  expect(mine.length).toBe(4)
+  for (const r of mine) {
+    expect(r).toMatchObject({ backgroundColor: 'bg-user-message', color: 'text-user-message' })
+    expect(r.fill?.vector?.paths[0]).toMatchObject({ color: 'bg-user-message' })
+    expect(r.fill?.vector?.paths[1]).toMatchObject({ color: '#1c1c1c' })
+  }
   expect(checkColors(look?.colors).filter(line => line.startsWith("Desktop won't paint"))).toEqual([])
   const scene = await $.ui.mount(backdrop('milwaukee-lab', 'desktop'))
   const svgs = await scene.findAll({ type: 'Svg' })
@@ -891,8 +898,8 @@ test('the lab\'s replies: up to 4 rounded-glass rules, each with its own tool st
     await run($, i % 2 ? 'theme mil-sidebar' : 'theme mil')
     const rules = sets.at(-1)?.style?.AssistantMessage as ThemeMessageRule[]
     expect(Array.isArray(rules) && rules.length >= 1 && rules.length <= 4).toBe(true)
-    // the glass, the red corner and its hairline come first, then the sticker
-    const drawn = rules.map(r => JSON.stringify(r.fill?.vector?.paths.slice(3)))
+    // the plate and the red corner come first, then the sticker
+    const drawn = rules.map(r => JSON.stringify(r.fill?.vector?.paths.slice(2)))
     expect(new Set(drawn).size).toBe(rules.length) // 4 different tools
     for (const r of rules) {
       expect(r).toMatchObject({ backgroundColor: 'bg-assistant-message', color: 'text-assistant-message' })
@@ -914,7 +921,7 @@ test('the lab\'s replies: up to 4 rounded-glass rules, each with its own tool st
       expect([...slice, r.paddingTop, r.paddingRight, r.paddingBottom, r.paddingLeft].every(n => n! >= 0 && n! <= 48)).toBe(true)
       // every sticker point stays inside the top-left slice, above the words
       const [top, , , left] = slice
-      for (const p of v!.paths.slice(3)) {
+      for (const p of v!.paths.slice(2)) {
         const n = (p as { d: string }).d.match(/-?[\d.]+/g)!.map(Number)
         for (let j = 0; j < n.length; j += 2) {
           expect(n[j]! >= 0 && n[j]! <= left!).toBe(true)

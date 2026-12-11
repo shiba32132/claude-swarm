@@ -1,5 +1,5 @@
-// milwaukee-lab's reply stickers: 20 power tools as pixel art, each drawn as a die-cut sticker (a red outline one
-// pixel wide and a hard dark shadow), tilted a little. The lab look puts one in the top-left corner of Claude's reply
+// milwaukee-lab's reply stickers: 20 power tools as pixel art, each drawn as a die-cut sticker (a steel-grey outline one
+// pixel wide and a hard dark shadow), upright. The lab look puts one in the top-left corner of Claude's reply
 // box. Grids face left; '.' is clear, the other letters are PAL's colors (the lab's red, black and greys).
 
 type Path = { d: string; color: `#${string}` }
@@ -314,7 +314,7 @@ function outline(cells: Set<string>): number[][][] {
 }
 
 // One tool as a sticker, as fill paths: the cell `px` points wide, centred on cx, cy and turned `deg` degrees.
-export function sticker(grid: readonly string[], cx: number, cy: number, px: number, deg: number): Path[] {
+export function sticker(grid: readonly string[], cx: number, cy: number, px: number, deg: number, edge = PAL.R!): Path[] {
   const w = Math.max(...grid.map(r => r.length)), h = grid.length
   const cos = Math.cos(deg * Math.PI / 180), sin = Math.sin(deg * Math.PI / 180)
   const at = (x: number, y: number, dx = 0, dy = 0) => {
@@ -333,7 +333,7 @@ export function sticker(grid: readonly string[], cx: number, cy: number, px: num
   }))
   return [
     { d: path(die, 0.8, 1.2), color: '#1c1c1c' }, // a hard shadow: a translucent color would count as see-through
-    { d: path(die), color: '#db011c' },
+    { d: path(die), color: edge },
     ...[...byColor].map(([ch, cells]) => ({ d: path(cells), color: PAL[ch]! })),
   ]
 }
