@@ -376,16 +376,18 @@ const LOOK: ThemeSetArgs = {
 
 // ---------- the milwaukee-lab look ----------
 // Concrete greys and Milwaukee red; the person's message is a red block with white words (a deep red at night).
-// Claude's words, larger and semibold, sit on dark glass (70% by day, 75% at night) so they read over any part of the
-// lab: white or cream on it stays above 6:1 even over the white logo, and the scene still shows through.
+// Claude's words, larger and semibold, sit on dark glass (90% by day, 92% at night) so they read over any part of the
+// lab. Over a backdrop the app draws a rule's colors only on a fill that is solid or nearly so (0.4.1's 70% and 75%
+// were dropped for the app's own colors). The sticker's white outline is under 3:1 against the words, so the app also
+// paints backgroundColor under the words (ThemeBoxRule.slice); at this opacity that second layer hardly shows.
 const milMade = makeColors(MIL)
 const MIL_COLORS: ThemeSetArgs['colors'] = {
   ...milMade.theme,
   inputs: {
     light: { ...milMade.theme.inputs.light, 'bg-user-message': '#db011c', 'text-user-message': '#ffffff',
-      'bg-assistant-message': '#1c1c20b3', 'text-assistant-message': '#ffffff' },
+      'bg-assistant-message': '#1c1c20e6', 'text-assistant-message': '#ffffff' },
     dark: { ...milMade.theme.inputs.dark, 'bg-user-message': '#6a0c18', 'text-user-message': '#f3ead8',
-      'bg-assistant-message': '#141416bf', 'text-assistant-message': '#f3ead8' },
+      'bg-assistant-message': '#141416eb', 'text-assistant-message': '#f3ead8' },
   },
 }
 // Claude's reply: a rounded glass box with a tool sticker on its top-left corner and a red corner at the bottom
@@ -687,7 +689,7 @@ export const register: Register = on => {
     const busy = await read($, market)
     const theme = `market: ${busy ? `${busy.length} busy` : 'no swarm log'}; backdrop: ${backdropSeen || 'never drawn here'}; ` +
       `theme: ${(await current($)).id}; message styles: ${styles}`
-    return { text: r.isPlaced ? `Swarm pane opened (0.4.1). ${theme}` : `Swarm pane not placed (0.4.1): ${r.reason}. ${theme}` }
+    return { text: r.isPlaced ? `Swarm pane opened (0.4.2). ${theme}` : `Swarm pane not placed (0.4.2): ${r.reason}. ${theme}` }
   })
 
   on('ui.render', { component: 'Pane' }, async ($, e) => {
