@@ -6,12 +6,13 @@ import { MODE, OUT_DUR, actor, anim, blink, bob, central, hang, stroll, wait, wa
 import { at, cls, disc, grid, grids, rect } from '../../tools/kit/svg.mjs'
 import { BAG, BILL, CANDY, CAT, CHICK, DOG, DOG_SLEEP, FISH, PIGEON, STOOL, TEAR, basket } from './characters.mjs'
 import { C, CC } from './palette.mjs'
-import { LEFT_SHIFT } from './stalls.mjs'
+import { CANDY_AT, FISH_AT, FRUIT_AT, LEFT_SHIFT, moved } from './stalls.mjs'
 
 export function stories() {
   let s = ''
 
-  const mABC = s.length // the left-hand stalls sit clear of the app's sidebar
+  // A-C play at their stalls, moved with them
+  let m = s.length
   // A. haggling over fruit, then paying (12s)
   {
     const D = 12
@@ -22,6 +23,8 @@ export function stories() {
     s += actor({ track: [[0, 96, 72, 'r'], [70, 96, 72, 'r'], [80, 52, 44, 'r'], [100, 52, 44, 'r']], dur: D, front: '', shows: [[BILL, [[70, 80]]]] })
     s += actor({ track: [[0, 52, 44, 'r'], [80, 52, 44, 'r'], [90, 96, 72, 'r'], [100, 96, 72, 'r']], dur: D, front: '', shows: [[BAG, [[80, 99]]]] })
   }
+  s = s.slice(0, m) + moved(FRUIT_AT, s.slice(m))
+  m = s.length
 
   // B. a kid begs mum for candy, bawls, and gets it (14s)
   {
@@ -40,6 +43,8 @@ export function stories() {
     })
     s += actor({ track: [[0, 82, 116, 'r'], [58, 82, 116, 'r'], [66, 40, 100, 'r'], [100, 40, 100, 'r']], dur: D, front: '', shows: [[BILL, [[58, 66]]]] })
   }
+  s = s.slice(0, m) + moved(CANDY_AT, s.slice(m))
+  m = s.length
 
   // C. a cat pinches a fish, the fishmonger gives chase (16s)
   {
@@ -53,8 +58,7 @@ export function stories() {
       track: [[0, 44, 200, 'r'], [40, 44, 200, 'r'], [44, 54, 198, 'r'], [58, 116, 186, 'r'], [64, 124, 184, 'l'], [86, 44, 200, 'l'], [88, 44, 200, 'r'], [100, 44, 200, 'r']],
       dur: D, shows: [[bubble('bang'), [[40, 58]]], [bubble('angry'), [[60, 82]]]] }), [[40, 88]], D)
   }
-
-  s = s.slice(0, mABC) + `<g transform="translate(${LEFT_SHIFT},0)">` + s.slice(mABC) + '</g>'
+  s = s.slice(0, m) + moved(FISH_AT, s.slice(m))
   // D. a sleeping dog wakes, bites a passer-by and chases him off (18s)
   {
     const D = 18
@@ -151,7 +155,7 @@ export function stories() {
 
   // L. the lottery-ticket seller does the rounds
   s += central(o => walker(who('hair', C.y, C.n, C.A), o), {
-    track: [[0, 300, 300, 'u'], [20, 300, 230, 'u'], [21, 300, 230, 'r'], [26, 300, 230, 'r'], [40, 360, 200, 'r'], [46, 360, 200, 'l'], [62, 300, 110, 'l'], [66, 300, 110, 'l'], [80, 40, 150, 'l'], [84, 40, 150, 'r'], [100, 300, 300, 'r']],
+    track: [[0, 300, 300, 'u'], [20, 300, 230, 'u'], [21, 300, 230, 'r'], [26, 300, 230, 'r'], [40, 360, 200, 'r'], [46, 360, 200, 'l'], [62, 300, 110, 'l'], [66, 300, 110, 'l'], [80, 88, 176, 'l'], [84, 88, 176, 'r'], [100, 300, 300, 'r']],
     dur: 50, carry: grid(['zyz', 'yzy'], {}, 4, -8),
     shows: [[bubble('money'), [[21, 26], [40, 46], [62, 66], [80, 84]]]] })
 
@@ -178,7 +182,7 @@ export function stories() {
   {
     const balloon = rect(3, -16, 1, 8, C.g) + at(3, -19, disc(3, C.r, C.r, 1, 1.2)) + rect(2, -21, 1, 1, '#ffffff')
     s += central(o => walker(who('kid', C.u, C.d), o), {
-      track: [[0, 150, 200, 'r'], [25, 300, 180, 'r'], [40, 330, 240, 'r'], [50, 330, 240, 'l'], [70, 150, 270, 'l'], [84, 40, 250, 'l'], [86, 40, 250, 'r'], [100, 150, 200, 'u']],
+      track: [[0, 150, 200, 'r'], [25, 300, 180, 'r'], [40, 330, 240, 'r'], [50, 330, 240, 'l'], [70, 150, 270, 'l'], [84, 88, 232, 'l'], [86, 88, 232, 'r'], [100, 150, 200, 'u']],
       dur: 24, carry: balloon })
   }
 
@@ -229,7 +233,7 @@ export function stories() {
     const cart = rect(6, -12, 18, 3, '#2a5fa0') + rect(6, -9, 18, 8, '#f2efe6') + rect(8, -8, 14, 4, '#cfe6ef') +
       grid(['qq.qq.qq'], {}, 10, -6) + grid(['.kk.', 'kggk', '.kk.'], {}, 7, -1) + grid(['.kk.', 'kggk', '.kk.'], {}, 19, -1) + rect(2, -8, 4, 1, C.g)
     s += central(o => walker(who('hat', C.w, C.n), o), {
-      track: [[0, -30, 196, 'r'], [40, 210, 196, 'r'], [55, 210, 196, 'r'], [100, 520, 196, 'r']], dur: 30, delay: -12, carry: cart,
+      track: [[0, -30, 128, 'r'], [20, 100, 128, 'r'], [40, 210, 196, 'r'], [55, 210, 196, 'r'], [100, 520, 196, 'r']], dur: 30, delay: -12, carry: cart,
       shows: [[bubble('honk'), [[40, 46]]], [bubble('money'), [[47, 55]]]] })
   }
 
@@ -239,21 +243,37 @@ export function stories() {
     s += central(o => walker(who('hair', C.y, C.d), o), { track: [[0, 260, 320, 'u'], [100, 270, 30, 'u']], dur: 34, delay: -9, carry: stack })
   }
 
-  // W. more shoppers crossing the middle
+  // W. more shoppers crossing the middle (on the left, W, M, L, P and U keep to the aisles round the fruit, candy and fish stalls)
   s += stroll(who('bun', C.u, C.d), [130, 320], [340, 40], 8, -4)
   s += stroll(who('hair', C.D, C.n), [350, 300], [120, 60], 9, -14)
-  s += stroll(who('hat', C.G, C.d), [-10, 270], [490, 120], 9, -25)
+  s += central(o => walker(who('hat', C.G, C.d), o), { track: [[0, 90, 310, 'u'], [21, 90, 200, 'r'], [100, 490, 120, 'r']], dur: 58, delay: -25 })
 
   // M. shoppers passing through
   s += stroll(who('hair', C.G, C.n), [140, 320], [150, -10], 9, -8)
   s += stroll(who('hat', C.D, C.w, C.a, true), [360, 40], [350, 320], 7, -20)
-  s += stroll(who('bun', C.q, C.d), [-10, 140], [490, 160], 10, -30)
-  s += stroll(who('hair', C.c, C.n), [490, 222], [-10, 214], 8, -12)
-  s += stroll(who('kid', C.y), [496, 224], [-4, 216], 8, -12)
+  s += stroll(who('bun', C.q, C.d), [-10, 126], [490, 160], 10, -30)
+  s += stroll(who('hair', C.c, C.n), [490, 222], [-10, 166], 8, -12)
+  s += stroll(who('kid', C.y), [496, 224], [-4, 168], 8, -12)
   s += stroll(who('hat', C.c, C.n), [250, 320], [260, 40], 8, -5)
   s += stroll(who('bun', C.e, C.w, C.a, true), [490, 110], [-10, 100], 9, -22)
   // a stray dog on its rounds, sniffing
   s += central(o => actor({ ...o, front: DOG('#c9a466') }), { track: [[0, 330, 300, 'r'], [30, 330, 160, 'r'], [36, 330, 160, 'l'], [40, 330, 160, 'r'], [50, 330, 160, 'l'], [80, 260, 80, 'r'], [100, 330, 300, 'r']], dur: 30, delay: -10 })
+
+  // X. two dân phòng (neighbourhood militia) come down from the road and wave the crowd aside, stand guard at the
+  // edges of the cleared middle while it lasts, and go back up the road when the crowd returns
+  if (MODE !== 'normal') {
+    const militia = who('helmet', '#7a8a3e', C.d, '#5a6b2e')
+    const wave = blink(rect(4, -10, 1, 6, C.k), [[0, 50]], 0.5) + blink(rect(4, -5, 4, 1, C.k), [[50, 100]], 0.5) + rect(3, -5, 1, 1, C.R)
+    // a soft golden halo behind each, slowly pulsing, so the eye finds them in the crowd
+    const halo = cls(anim('animation:@ 1.6s ease-in-out infinite', '50%{opacity:.5}'),
+      '<g><ellipse cy="-6" rx="9" ry="11" fill="#ffd84a" opacity=".4"/><ellipse cy="-6" rx="6" ry="8" fill="#fff4b0" opacity=".75"/></g>')
+    const lit = { ...militia, fw: halo + militia.fw, bw: halo + militia.bw }
+    const guard = (track, delay) => walker(lit, { track, dur: OUT_DUR, once: true, carry: bob(wave, -1, 0.5, delay), shows: [[bubble('bang'), [[10, 40]]]] })
+    const left = [[0, 282, -14, 'l'], [55, 282, 140, 'l'], [100, 170, 146, 'l']]
+    const right = [[0, 298, -14, 'r'], [55, 298, 140, 'r'], [85, 390, 146, 'r'], [100, 408, 146, 'r']]
+    const home = side => [[0, ...side.at(-1).slice(1, 3), 'u'], ...(side === right ? [[15, 390, 146, 'u']] : []), [100, side[0][1], -14, 'u']]
+    s += MODE === 'out' ? guard(left, 0) + guard(right, -0.25) : guard(home(left), 0) + guard(home(right), -0.25)
+  }
 
   return s
 }

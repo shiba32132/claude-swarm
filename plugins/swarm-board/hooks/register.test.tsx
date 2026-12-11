@@ -4,7 +4,7 @@ import expected from './__fixtures__/parity.expected.js'
 import parityLog from './__fixtures__/parity.jsonl.js'
 import { checkColors } from './make-colors.js'
 import { backdrop as backdropSvg, build, labSvg, marketSvg } from './register'
-import { SCENE_MS } from './scene.js'
+import { SCENE_BACK, SCENE_MS, SCENE_NORMAL, SCENE_OUT } from './scene.js'
 
 const NOW = 1_800_000_000_000
 const LOG = [
@@ -340,6 +340,13 @@ test('each theme\'s backdrop stays under its budget, every mode and every slot b
   }
 })
 
+test('two dân phòng in olive green clear the middle in out and leave in back; the normal market has none', () => {
+  const militia = /style="--t:#7a8a3e;--a:#5f7034"/g
+  expect(SCENE_OUT.match(militia)).toHaveLength(2)
+  expect(SCENE_BACK.match(militia)).toHaveLength(2)
+  expect(SCENE_NORMAL).not.toMatch(militia)
+})
+
 test('marketSvg(): a seller per idle slot, small and pure vector, drawn from the scene\'s own sprites', () => {
   const all = marketSvg([])
   const none = marketSvg(SLOTS)
@@ -371,6 +378,9 @@ test('session.start sets the cho-saigon look: colors, the scene and the calico c
   expect(rule.fill?.vector?.slice).toEqual([36, 44, 34, 30])
   expect(rule.backgroundColor).toBe('bg-user-message')
   expect(checkColors(look?.colors).filter(line => line.startsWith("Desktop won't paint"))).toEqual([])
+  // Claude's replies on lantern-brown plates, each with a market good on its corner
+  plates(look?.style?.AssistantMessage, 'assistant')
+  expect(look?.style?.ToolUse).toMatchObject({ backgroundColor: 'bg-assistant-message', color: 'text-assistant-message' })
 })
 
 // What the market shows, read off the scene's alt text.
@@ -632,7 +642,10 @@ test('back on cho-saigon wears the whole look again (colors, scene, cat bubble) 
   await run($, 'theme none')
   await run($, 'theme saigon')
   expect(sets).toHaveLength(2)
-  expect(sets[1]).toEqual(first)
+  // the same look, but for the reply stickers: those are picked anew
+  const goods = (l?: ThemeSetArgs) => ({ ...l, style: { ...l?.style, AssistantMessage: undefined } })
+  expect(goods(sets[1])).toEqual(goods(first))
+  plates(sets[1]?.style?.AssistantMessage, 'assistant')
   expect((sets[1]?.style?.UserMessage as ThemeMessageRule).fill?.vector?.slice).toEqual([36, 44, 34, 30])
   expect(await run($, '')).toContain('message styles: on')
   const scene = await $.ui.mount(backdrop('cho-saigon', 'desktop'))
@@ -887,7 +900,60 @@ test('milwaukee-lab-sidebar is the same lab for an open sidebar: its own scene, 
   expect(backdropSvg('normal', null, 'milwaukee-lab').source).not.toBe(backdropSvg('normal', null, 'milwaukee-lab-sidebar').source)
 })
 
-test('the lab\'s replies: up to 4 rounded-glass rules, each with its own tool sticker, picked anew each time the look goes on', async ($, on) => {
+// A reply-plate rule list (the lab's two kinds of message, the market's replies): up to 4 rounded plates, each with its own
+// sticker; returns the stickers drawn, so a test can see them change.
+function plates(list: unknown, who: 'assistant' | 'user') {
+  const rules = list as ThemeMessageRule[]
+  expect(Array.isArray(rules) && rules.length >= 1 && rules.length <= 4).toBe(true)
+  // the plate and the corner band come first, then the sticker
+  const drawn = rules.map(r => JSON.stringify(r.fill?.vector?.paths.slice(2)))
+  expect(new Set(drawn).size).toBe(rules.length) // 4 different stickers
+  for (const r of rules) {
+    expect(r).toMatchObject({ backgroundColor: `bg-${who}-message`, color: `text-${who}-message` })
+    const v = r.fill?.vector
+    expect(v?.paths.length).toBeLessThanOrEqual(64)
+    expect(v?.paths[0]).toMatchObject({ color: `bg-${who}-message` }) // the plate follows light and dark
+    // over a backdrop the app drops the rule for its own colors on a see-through fill or a color under 3:1 against
+    // the words (0.4.1 and 0.4.2 never drew on desktop): every raw color solid and at 3:1 against white and cream
+    const lum = (h: string) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)
+      .map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((t, c, i) => t + c * [0.2126, 0.7152, 0.0722][i]!, 0)
+    const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05) }
+    for (const { color } of v!.paths as { color: string }[]) {
+      if (!color.startsWith('#')) continue
+      expect(color).toMatch(/^#[0-9a-f]{6}$/i)
+      expect(Math.min(ratio(color, '#ffffff'), ratio(color, '#f3ead8'))).toBeGreaterThanOrEqual(3)
+    }
+    // the ranges $.theme.set holds a look to (the test kit's theme.set checks none): slices and paddings 0 to 48
+    const slice = v?.slice as readonly number[]
+    expect([...slice, r.paddingTop, r.paddingRight, r.paddingBottom, r.paddingLeft].every(n => n! >= 0 && n! <= 48)).toBe(true)
+    const [top, right, bottom, left] = slice as [number, number, number, number]
+    const [w, h] = v!.viewBox as readonly number[] as [number, number]
+    // every sticker point stays inside the top-left slice, above the words
+    for (const p of v!.paths.slice(2)) {
+      const n = (p as { d: string }).d.match(/-?[\d.]+/g)!.map(Number)
+      for (let j = 0; j < n.length; j += 2) {
+        expect(n[j]! >= 0 && n[j]! <= left).toBe(true)
+        expect(n[j + 1]! >= 0 && n[j + 1]! <= top && n[j + 1]! <= r.paddingTop!).toBe(true)
+      }
+    }
+    // the corner band's every point (arcs by their end points) inside the right and bottom slices
+    let x = 0, y = 0
+    for (const [, cmd, args] of (v!.paths[1] as { d: string }).d.matchAll(/([MLHVAZ])([^MLHVAZ]*)/g)) {
+      const n = args!.match(/-?[\d.]+/g)?.map(Number) ?? []
+      if (cmd === 'H') x = n[0]!
+      else if (cmd === 'V') y = n[0]!
+      else if (cmd !== 'Z') [x, y] = n.slice(-2) as [number, number]
+      expect(x >= w - right && y >= h - bottom).toBe(true)
+    }
+    // a one-line reply is still as tall as the top and bottom slices, and a one-word one (about 20 points of words) as
+    // wide as the left and right slices, so neither squishes the corners
+    expect(r.paddingTop! + 20 + r.paddingBottom!).toBeGreaterThanOrEqual(top + bottom)
+    expect(r.paddingLeft! + 20 + r.paddingRight!).toBeGreaterThanOrEqual(left + right)
+  }
+  return drawn
+}
+
+test('the lab\'s messages: up to 4 rounded plates each, each with its own tool sticker, picked anew each time the look goes on', async ($, on) => {
   const sets: ThemeSetArgs[] = []
   quiet(on, true)
   mock.clock(on)
@@ -896,42 +962,8 @@ test('the lab\'s replies: up to 4 rounded-glass rules, each with its own tool st
   const stickers = new Set<string>()
   for (let i = 0; i < 6; i++) {
     await run($, i % 2 ? 'theme mil-sidebar' : 'theme mil')
-    const rules = sets.at(-1)?.style?.AssistantMessage as ThemeMessageRule[]
-    expect(Array.isArray(rules) && rules.length >= 1 && rules.length <= 4).toBe(true)
-    // the plate and the red corner come first, then the sticker
-    const drawn = rules.map(r => JSON.stringify(r.fill?.vector?.paths.slice(2)))
-    expect(new Set(drawn).size).toBe(rules.length) // 4 different tools
-    for (const r of rules) {
-      expect(r).toMatchObject({ backgroundColor: 'bg-assistant-message', color: 'text-assistant-message' })
-      const v = r.fill?.vector
-      expect(v?.paths.length).toBeLessThanOrEqual(64)
-      expect(v?.paths[0]).toMatchObject({ color: 'bg-assistant-message' }) // the glass follows light and dark
-      // over a backdrop the app drops the rule for its own colors on a see-through fill or a color under 3:1 against
-      // the words (0.4.1 and 0.4.2 never drew on desktop): every raw color solid and at 3:1 against white and cream
-      const lum = (h: string) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)
-        .map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((t, c, i) => t + c * [0.2126, 0.7152, 0.0722][i]!, 0)
-      const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05) }
-      for (const { color } of v!.paths as { color: string }[]) {
-        if (!color.startsWith('#')) continue
-        expect(color).toMatch(/^#[0-9a-f]{6}$/i)
-        expect(Math.min(ratio(color, '#ffffff'), ratio(color, '#f3ead8'))).toBeGreaterThanOrEqual(3)
-      }
-      // the ranges $.theme.set holds a look to (the test kit's theme.set checks none): slices and paddings 0 to 48
-      const slice = v?.slice as readonly number[]
-      expect([...slice, r.paddingTop, r.paddingRight, r.paddingBottom, r.paddingLeft].every(n => n! >= 0 && n! <= 48)).toBe(true)
-      // every sticker point stays inside the top-left slice, above the words
-      const [top, , , left] = slice
-      for (const p of v!.paths.slice(2)) {
-        const n = (p as { d: string }).d.match(/-?[\d.]+/g)!.map(Number)
-        for (let j = 0; j < n.length; j += 2) {
-          expect(n[j]! >= 0 && n[j]! <= left!).toBe(true)
-          expect(n[j + 1]! >= 0 && n[j + 1]! <= top! && n[j + 1]! <= r.paddingTop!).toBe(true)
-        }
-      }
-      // a one-line reply is still as tall as the top and bottom slices
-      expect(r.paddingTop! + 24 + r.paddingBottom!).toBeGreaterThanOrEqual(top! + slice[2]!)
-    }
-    drawn.forEach(d => stickers.add(d))
+    plates(sets.at(-1)?.style?.AssistantMessage, 'assistant').forEach(d => stickers.add(d))
+    plates(sets.at(-1)?.style?.UserMessage, 'user')
   }
   expect(stickers.size).toBeGreaterThan(4) // not the same 4 every time
 })
