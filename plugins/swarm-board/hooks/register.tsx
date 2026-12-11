@@ -411,18 +411,18 @@ const messageRule = (who: Who, grid: readonly string[]): ThemeMessageRule => ({
   color: `text-${who}-message`,
   // the red plate keeps its hard shadow, so it stands off the lab's red floor (the shadow is never behind the words)
   ...(who === 'user' ? { shadow: { x: 3, y: 3, blur: 0, color: '#1c1c1c55' } } : {}),
-  paddingTop: 36,
+  paddingTop: 37,
   paddingBottom: 13,
   paddingLeft: 16,
   paddingRight: 16,
   fill: {
     vector: {
       viewBox: [128, 96],
-      slice: [37, 48, 27, 44],
+      slice: [37, 48, 27, 48],
       paths: [
         { d: GLASS, color: `bg-${who}-message` },
         { d: RED_CORNER + SLASHES, color: ACCENT[who] },
-        ...sticker(grid, 24, 19, 2, 0, EDGE),
+        ...sticker(grid, 24, 18, 2, 0, EDGE),
       ],
     },
   },
