@@ -902,13 +902,13 @@ test('the lab\'s replies: up to 4 rounded-glass rules, each with its own tool st
       // the ranges $.theme.set holds a look to (the test kit's theme.set checks none): slices and paddings 0 to 48
       const slice = v?.slice as readonly number[]
       expect([...slice, r.paddingTop, r.paddingRight, r.paddingBottom, r.paddingLeft].every(n => n! >= 0 && n! <= 48)).toBe(true)
-      // every sticker point stays inside the top-left slice, clear of the words' left gutter
+      // every sticker point stays inside the top-left slice, above the words
       const [top, , , left] = slice
       for (const p of v!.paths.slice(3)) {
         const n = (p as { d: string }).d.match(/-?[\d.]+/g)!.map(Number)
         for (let j = 0; j < n.length; j += 2) {
-          expect(n[j]! >= 0 && n[j]! <= left! && n[j]! <= r.paddingLeft!).toBe(true)
-          expect(n[j + 1]! >= 0 && n[j + 1]! <= top!).toBe(true)
+          expect(n[j]! >= 0 && n[j]! <= left!).toBe(true)
+          expect(n[j + 1]! >= 0 && n[j + 1]! <= top! && n[j + 1]! <= r.paddingTop!).toBe(true)
         }
       }
       // a one-line reply is still as tall as the top and bottom slices

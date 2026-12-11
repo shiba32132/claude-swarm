@@ -389,28 +389,29 @@ const MIL_COLORS: ThemeSetArgs['colors'] = {
   },
 }
 // Claude's reply: a rounded glass box with a tool sticker on its top-left corner and a red corner at the bottom
-// right. The sticker and the red corner sit in the corners of the 9-slice, so they draw once whatever the box's size;
-// the words keep a left gutter clear of the sticker, and a one-line reply is still as tall as the two corners.
-const GLASS = 'M17 5H116A12 12 0 0 1 128 17V84A12 12 0 0 1 116 96H17A12 12 0 0 1 5 84V17A12 12 0 0 1 17 5Z'
+// right. The sticker and the red corner sit in the corners of the 9-slice, so they draw once whatever the box's size.
+// The sticker is stuck on the corner, hanging over the glass's edge; the words run the full width below it, and a
+// one-line reply is still as tall as the two corners.
+const GLASS = 'M22 10H116A12 12 0 0 1 128 22V84A12 12 0 0 1 116 96H22A12 12 0 0 1 10 84V22A12 12 0 0 1 22 10Z'
 const RED_CORNER = 'M98 96H116A12 12 0 0 0 128 84V81L123.5 85.5V84A7.5 7.5 0 0 1 116 91.5H102.5Z' // cut at both ends
 const SLASHES = 'M93 91.5H96.5L99.5 88.5H96ZM87.5 91.5H91L94 88.5H90.5Z'
 const HAIRLINE = 'M123.5 85.5V84A7.5 7.5 0 0 1 116 91.5H102.5' // keeps the red corner apart from the lab's red floor
 const replyRule = (grid: readonly string[], tilt: number): ThemeMessageRule => ({
   backgroundColor: 'bg-assistant-message',
   color: 'text-assistant-message',
-  paddingTop: 13,
+  paddingTop: 28,
   paddingBottom: 13,
-  paddingLeft: 46,
+  paddingLeft: 16,
   paddingRight: 16,
   fill: {
     vector: {
       viewBox: [128, 96],
-      slice: [36, 42, 14, 44],
+      slice: [30, 42, 14, 32],
       paths: [
         { d: GLASS, color: 'bg-assistant-message' },
         { d: RED_CORNER + SLASHES, color: '#db011c' },
         { d: HAIRLINE, strokeWidth: 1, color: '#ffffff' },
-        ...sticker(grid, 22, 17.5, 2, tilt),
+        ...sticker(grid, 15, 13, 1.5, tilt),
       ],
     },
   },
