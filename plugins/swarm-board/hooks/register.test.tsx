@@ -899,6 +899,16 @@ test('the lab\'s replies: up to 4 rounded-glass rules, each with its own tool st
       const v = r.fill?.vector
       expect(v?.paths.length).toBeLessThanOrEqual(64)
       expect(v?.paths[0]).toMatchObject({ color: 'bg-assistant-message' }) // the glass follows light and dark
+      // over a backdrop the app drops the rule for its own colors on a see-through fill or a color under 3:1 against
+      // the words (0.4.1 and 0.4.2 never drew on desktop): every raw color solid and at 3:1 against white and cream
+      const lum = (h: string) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)
+        .map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((t, c, i) => t + c * [0.2126, 0.7152, 0.0722][i]!, 0)
+      const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05) }
+      for (const { color } of v!.paths as { color: string }[]) {
+        if (!color.startsWith('#')) continue
+        expect(color).toMatch(/^#[0-9a-f]{6}$/i)
+        expect(Math.min(ratio(color, '#ffffff'), ratio(color, '#f3ead8'))).toBeGreaterThanOrEqual(3)
+      }
       // the ranges $.theme.set holds a look to (the test kit's theme.set checks none): slices and paddings 0 to 48
       const slice = v?.slice as readonly number[]
       expect([...slice, r.paddingTop, r.paddingRight, r.paddingBottom, r.paddingLeft].every(n => n! >= 0 && n! <= 48)).toBe(true)
