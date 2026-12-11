@@ -411,7 +411,7 @@ const GLASS = 'M22 10H116A12 12 0 0 1 128 22V84A12 12 0 0 1 116 96H22A12 12 0 0 
 // from the lab's red floor, cut on a slant at both ends, with two slashes before it
 const RED_CORNER = 'M108 93H116A9 9 0 0 0 125 84V70L121 74V84A5 5 0 0 1 116 89H112Z'
 const SLASHES = 'M101 93H105L109 89H105ZM96 93H100L104 89H100Z'
-// The sticker is upright and drawn 2 points to a pixel, so its pixels stay square and crisp.
+// The sticker is upright and drawn 1.5 points to a pixel (3 screen pixels on a 2x screen), small beside the words.
 // The lab's two kinds of message wear it, Claude's on the dark plate with a red band and the person's on the red plate with a
 // black band (red on red would vanish); the market's replies wear it too, with its goods for stickers.
 type Who = 'assistant' | 'user'
@@ -424,14 +424,14 @@ const messageRule = (who: Who, accent: `#${string}`, art: ReturnType<typeof stic
   color: `text-${who}-message`,
   // the red plate keeps its hard shadow, so it stands off the lab's red floor (the shadow is never behind the words)
   ...(who === 'user' ? { shadow: { x: 3, y: 3, blur: 0, color: '#1c1c1c55' } } : {}),
-  paddingTop: 37,
+  paddingTop: 32,
   paddingBottom: 13,
   paddingLeft: 16,
   paddingRight: 48,
   fill: {
     vector: {
       viewBox: [128, 96],
-      slice: [37, 32, 27, 48],
+      slice: [32, 32, 27, 42],
       paths: [
         { d: GLASS, color: `bg-${who}-message` },
         { d: RED_CORNER + SLASHES, color: accent },
@@ -446,7 +446,7 @@ const messageRules = (who: Who, accent: `#${string}`, set: readonly { grid: read
   pal?: Record<string, `#${string}`>) => {
   const left = [...set]
   return [0, 1, 2, 3].map(() =>
-    messageRule(who, accent, sticker(left.splice(Math.floor(Math.random() * left.length), 1)[0]!.grid, 24, 18, 2, 0, edge, pal)))
+    messageRule(who, accent, sticker(left.splice(Math.floor(Math.random() * left.length), 1)[0]!.grid, 22, 17, 1.5, 0, edge, pal)))
 }
 // both floor plans wear the same look; only the backdrop's scene differs
 const milBase = (scene: string): ThemeSetArgs => ({ colors: MIL_COLORS, backdrop: { scene, glass: { blur: 0, opacity: 0 } } })
