@@ -98,7 +98,8 @@ Mỗi worker khởi động "lạnh" và phải đọc lại file, nên số l�
   lock, nhị phân hay xuất dữ liệu (CAD/STEP/STL, JSON/CSV lớn, HTML/bundle đã build) nếu việc không nói về chúng; output
   lệnh dài thì lọc lỗi hoặc ghi ra file rồi đọc phần liên quan.
 - **Read guard**: hook `dashboard/read-guard.js` (PreToolUse, matcher `Read`) từ chối Read cả file lớn hơn
-  `SWARM_READ_MAX_KB` KB (mặc định 256) khi không có `offset`/`limit`, kèm gợi ý dùng Grep rồi Read theo đoạn. Tắt bằng
+  `SWARM_READ_MAX_KB` KB (mặc định 64) khi không có `offset`/`limit`, kèm gợi ý dùng Grep rồi Read theo đoạn (PDF: dùng
+  `pages`). Ảnh (png/jpg/gif/webp/bmp), PDF có `pages` và Read có `allow_large` luôn được cho qua. Tắt bằng
   `SWARM_READ_GUARD=0`, hoặc không cài bằng `node install.js --no-read-guard`. Lỗi bất kỳ thì cho qua.
 
 ## Hàng đợi
