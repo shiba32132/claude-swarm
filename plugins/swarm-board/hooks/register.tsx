@@ -581,6 +581,7 @@ async function pick($: EngineInterface, t: Theme) {
 
 let logPath = ''
 let remotePath = ''
+let rotatedPath = ''
 let maxWaitMs = 0
 let sessionId = ''
 let seen = ''
@@ -588,11 +589,11 @@ let stuckMs = DEFAULT_STUCK_S * 1000
 
 // The newest MAX_READ of a JSONL file as events; [] when missing. `fresh` false: ignore it, and so a copy of
 // the other machines' events older than REMOTE_FRESH_MS (sync stopped, queue unreachable) shows nothing.
-async function readLog($: EngineInterface, path: string, st: { size: number } | null): Promise<Ev[]> {
-  if (!st) return []
+async function readLog($: EngineInterface, path: string, st: { size: number } | null, maxRead = MAX_READ): Promise<Ev[]> {
+  if (!st || maxRead <= 0) return []
   let text = ''
   try {
-    const offset = Math.max(0, st.size - MAX_READ)
+    const offset = Math.max(0, st.size - maxRead)
     text = await $.fs.read(path, { offset, length: st.size - offset })
     if (offset > 0) text = text.slice(text.indexOf('\n') + 1)
   } catch {
@@ -637,6 +638,7 @@ async function refresh($: EngineInterface) {
       const home = (await $.env.get('SWARM_HOME')) ??
         `${(await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE')) ?? ''}/.claude/swarm`
       logPath = `${home}/events.jsonl`
+      rotatedPath = `${home}/events.1.jsonl`
       remotePath = `${home}/remote-events.jsonl`
       const w = Number((await $.env.get('SWARM_QUEUE_MAX_WAIT_S')) || DEFAULT_MAX_WAIT_S)
       maxWaitMs = (Number.isFinite(w) && w > 0 ? w : DEFAULT_MAX_WAIT_S) * 1000
@@ -665,7 +667,10 @@ async function refresh($: EngineInterface) {
       return
     }
     seen = key
-    const events = mergeEvents(await readLog($, logPath, st), await readLog($, remotePath, rst))
+    // The hook rotates a log past 32 MB into events.1.jsonl: a short current log continues in it, as lib.readEvents.
+    const room = MAX_READ - (st?.size ?? 0)
+    const older = room > 0 ? await readLog($, rotatedPath, await stat(rotatedPath), room) : []
+    const events = mergeEvents([...older, ...await readLog($, logPath, st)], await readLog($, remotePath, rst))
     const built = build(events, now, maxWaitMs, sessionId)
     const agents = built.agents, tasks = await stuck(built.tasks)
     await update($, snapshot, () => ({ agents, tasks, at: now, source: logPath }))
