@@ -23,11 +23,28 @@ Write the prompts and stop; the work continues in new sessions.
    If a plan exists, start with `/swarm <plan path>`. If state exceeds 25 lines, write `thoughts/shared/handoffs/YYYY-MM-DD-<slug>.md` and start the prompt with "Read <abs path> first."
 4. Absolute paths only; no references to this chat ("as discussed").
 
-## Cloud: auto move (`CLAUDE_CODE_REMOTE=true`, session long)
+## Auto move (session long, any environment)
 Only at a natural break, and only if: no running workers, no pending user question, and no dirty worktree or unpushed commits (unless the user OKed pushing). Otherwise ask the user in one line (push and move / later) and stop.
+
+**Cloud** (`CLAUDE_CODE_REMOTE=true`):
 1. Write the handoff as above (copy in `thoughts/shared/plans/`), append `Lead: <Lead's session id>` (your own, from `get_session`, if you are Lead; else the Lead you report to) and, if you are Lead, the open child sessions (`list_sessions children: true`, unfinished only).
 2. `create_session` with the same repo (`source_url`), `source_revision` = the pushed branch, the handoff inline as `prompt` plus "Read carefully and continue".
 3. Tell the user in one line with the new link. A sub session also `send_message`s its Lead: "<old> moved to <new>".
 4. New Lead, on start: `send_message` each child "Lead moved to <new id>; report to it from now on".
 5. The old session stops working and is not archived; if it still gets a message, forward it to the new session and reply to the sender with the new id.
 A sub reports to the newest Lead id it was told, else the `Lead:` line of its prompt, else `@parent`.
+
+**Local**:
+1. Write the handoff to `thoughts/shared/plans/YYYY-MM-DD-<slug>-handoff.md` (absolute path below as `<path>`). Prompt: `Đọc <path> và làm tiếp`.
+2. Start the new interactive session yourself, in the same cwd (`<cwd>`):
+   (Not `create_session`: it starts a cloud session, which cannot see local files.)
+   - Windows: a `cmd /c` line with more than two quotes loses its first and last quote, so write a temp `.cmd` file and run it (`cmd //c <file>` from Git Bash):
+     ```bat
+     chcp 65001 >nul
+     cd /d "<cwd>"
+     start "" cmd /k claude "Đọc <path> và làm tiếp"
+     ```
+   - macOS: `osascript -e 'tell application "Terminal" to do script "cd <cwd> && claude \"Đọc <path> và làm tiếp\""'`
+   - Linux: `x-terminal-emulator -e claude "Đọc <path> và làm tiếp"` (from `<cwd>`), else `gnome-terminal --working-directory=<cwd> -- claude "Đọc <path> và làm tiếp"`.
+   The prompt must not contain `"` or `%`.
+3. Tell the user in one line that the new session is open; then stop working here. If spawning failed (no terminal, error), give the user the exact command, or the sentence `Đọc <path> và làm tiếp` to paste into a new session.

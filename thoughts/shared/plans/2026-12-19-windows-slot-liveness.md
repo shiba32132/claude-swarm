@@ -29,7 +29,8 @@ Lý do chấp nhận nhược điểm của B2: báo chết nhầm chỉ gây **
 - **Đã kiểm chứng (Claude Code 2.1.353, Linux, 2026-12-19)**: mô tả hook trong binary ghi SubagentStart chỉ có `agent_id`, `agent_type` (SubagentStop mới có `agent_transcript_path`); một subagent thật ghi transcript tại `~/.claude/projects/<proj>/<sid>/subagents/agent-<aid>.jsonl`, đúng công thức trên. Chưa kiểm chứng trên Windows. Khi không tìm thấy file thì **coi là còn sống** (giữ hành vi cũ, không tệ hơn hiện tại).
 - Không đổi lệnh hook, không đổi `install.js` → không đụng quoting `cmd /c`.
 
-### 2. Kiểm tra liveness cục bộ — `lib.js` (`pidAlive`/`memoAlive`/`queueState`, dòng 147–154)
+### 2. Kiểm tra liveness cục bộ — `lib.js` (`pidAlive`/`memoAlive`/`queueState`, dòng 147–154) — ĐÃ THAY THẾ (xem “Sửa đổi 2026-12-19” cuối file)
+> Mục này đã bị mục “Sửa đổi 2026-12-19” thay thế; giữ lại chỉ để tham khảo.
 ```
 alive(pid, e):
   if (pid) return pidAlive(pid)                       // như cũ
@@ -41,7 +42,8 @@ alive(pid, e):
 - `queue-core.js` **không đổi**: nó đã nhận `alive(pid, e)` theo từng event (`queue-core.js:43`). Giữ nguyên nguyên tắc “core không có fs”.
 - Dashboard/pane dùng cùng `lib.queueState` nên tự hiển thị slot được giải phóng.
 
-### 3. Hàng đợi dùng chung — `queue-server/worker.js` + `hook.js` (`flush`/`reap`)
+### 3. Hàng đợi dùng chung — `queue-server/worker.js` + `hook.js` (`flush`/`reap`) — ĐÃ THAY THẾ (xem “Sửa đổi 2026-12-19” cuối file)
+> Mục này đã bị mục “Sửa đổi 2026-12-19” thay thế; giữ lại chỉ để tham khảo.
 Server không stat được file của máy khác, nên dùng lại cơ chế `open` → `proc_gone` đang có:
 - Server: reply thêm `openAgents`: `[{aid, ts}]` các `agent_start` **không cpid** của host người gọi còn đang chạy (cùng chỗ `openPids`, `worker.js:46-53`).
 - Hook (`reap`, `hook.js:~175`): với mỗi aid trong `openAgents`, tìm `tp` trong log cục bộ, nếu idle quá ngưỡng thì gửi `{ev:'agent_lost', host, aids, ts}`.
