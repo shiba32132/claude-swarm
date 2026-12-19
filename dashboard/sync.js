@@ -29,30 +29,37 @@ function running() {
   return pid > 0 && lib.pidAlive(pid) ? pid : 0;
 }
 
-// Events newer than `since` (server time) from other hosts; `since` moves past every event, this host's too.
-async function pull(cfg, since, host = lib.hostId()) {
+// Other hosts' events since the last pull. A server with cursors pages in arrival order (`after`), so a late
+// event (another machine's spool, sent with its old ts) is not missed; an older server only filters by ts
+// (`since`). `since` moves past every event, this host's too; `reset`: the server's cursor went back (store reset).
+async function pull(cfg, since, host = lib.hostId(), after = null) {
   const events = [];
   for (let i = 0; i < 10; i++) {
-    const r = await lib.remoteRequest(cfg, 'GET', `/events?since=${since}`, undefined, 15e3);
+    const q = after === null ? `since=${since}&after=0&from=${since + 1}` : `after=${after}&since=${since}`;
+    const r = await lib.remoteRequest(cfg, 'GET', `/events?${q}`, undefined, 15e3);
     if (!r || !Array.isArray(r.events)) throw new Error('bad reply');
+    if (typeof r.cursor === 'number' && after !== null && r.cursor < after) return { events: [], since, after: null, reset: true };
     for (const e of r.events) {
       since = Math.max(since, Number(e.ts) || 0);
       if (e.host !== host) events.push(e);
     }
+    after = typeof r.cursor === 'number' ? r.cursor : null;
     if (r.events.length < PAGE) break;
   }
-  return { events, since };
+  return { events, since, after };
 }
 
 // One pull into the copy; resolves the number of new events: rewritten when `fresh`, else appended (or only touched, so readers know it is current).
 async function step(cfg, st) {
   const fresh = st.fresh;
-  const r = await pull(cfg, fresh ? Date.now() - WINDOW_MS : st.since);
+  const r = fresh ? await pull(cfg, Date.now() - WINDOW_MS) : await pull(cfg, st.since, undefined, st.after);
+  if (r.reset) { st.fresh = true; return 0; } // next pull rewrites the copy
   const text = r.events.map((e) => JSON.stringify(e) + '\n').join('');
   fs.mkdirSync(lib.HOME, { recursive: true });
   if (fresh || text) fs.writeFileSync(lib.REMOTE_EVENTS, text, { flag: fresh ? 'w' : 'a' });
   else { const now = new Date(); fs.utimesSync(lib.REMOTE_EVENTS, now, now); }
   st.since = r.since;
+  st.after = r.after;
   st.fresh = false;
   if (fs.statSync(lib.REMOTE_EVENTS).size > MAX_FILE) { // keep the newer half
     const keep = lib.readEvents(MAX_FILE / 2, lib.REMOTE_EVENTS);
@@ -67,7 +74,7 @@ async function main() {
   fs.mkdirSync(lib.HOME, { recursive: true });
   fs.writeFileSync(PID, String(process.pid));
   const started = Date.now();
-  const st = { fresh: true, since: 0 };
+  const st = { fresh: true, since: 0, after: null };
   let ok = started;
   let wait = pullMs();
   let seen = 0; // local log mtime at the previous pull

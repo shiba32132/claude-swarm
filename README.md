@@ -144,7 +144,7 @@ chỉ ghi url (`--queue-url` không kèm token), còn token đặt làm network 
 - Mỗi máy có id riêng (`~/.claude/swarm/host-id`) và tự báo các tiến trình đã chết của chính nó. Agent của máy khác mà
   không có tin tức gì sẽ hết giữ chỗ sau 2 giờ (biến `SWARM_REMOTE_STALE_MS` của Worker).
 - Một bảng cho mọi máy: `sync.js` (hook tự bật, mỗi máy một tiến trình) cứ 10 giây (`SWARM_SYNC_MS`, tối thiểu 5000)
-  lấy sự kiện của các máy khác (`GET /events`, bỏ sự kiện của chính máy này) vào `~/.claude/swarm/remote-events.jsonl`.
+  lấy sự kiện của các máy khác (`GET /events`, theo thứ tự server nhận nên sự kiện gửi trễ từ máy offline không bị sót; bỏ sự kiện của chính máy này) vào `~/.claude/swarm/remote-events.jsonl`.
   Pane, status line và web dashboard gộp file đó với log cục bộ, nên mọi phiên thấy cùng số agent bận/đang chờ và cùng
   danh sách task. Khi không có gì mới (server không có sự kiện mới, log máy này không đổi) sync giãn nhịp gấp đôi mỗi
   lần, tối đa 60 giây; có hoạt động là quay lại 10 giây. Tiến trình của máy khác chỉ kết thúc khi máy đó báo (`proc_gone`), không kiểm tra pid ở máy này. Bản

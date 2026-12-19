@@ -3,7 +3,9 @@
 // A Durable Object handles one request at a time, which replaces the local mkdir lock.
 //   POST /events {events}      append hook events (each with `host`); proc_gone {host, pids} marks pids dead
 //   POST /admit  {ev, maxWaitMs} -> {go} | {wait, busy, cap, ahead} | {deny, waitedMs} | {cancelled}
-//   GET  /events?since=<ts>    events newer than ts (for the pane)
+//   GET  /events?since=<ts>    events newer than ts (for the pane; kept for older clients)
+//   GET  /events?after=<id>[&from=<ts>]  events in arrival order after cursor id (ts >= from), {events, cursor}:
+//                              a late event (kept by its hook while offline) has an old ts but still comes after
 // Every reply carries `open`: pids of the caller's host the queue still counts, so the caller can report dead ones.
 import core from '../dashboard/queue-core.js';
 
@@ -11,6 +13,7 @@ export { core }; // for tests: the Worker runs the very same queue logic as the 
 
 const KEEP_MS = 7 * 24 * 3600e3; // events kept this long
 const WINDOW_MS = core.STALE_MS + 3600e3; // events admit looks at: older ones can no longer hold a slot
+const PAGE = 5000; // events per GET /events reply
 const MAX_BATCH = 500; // events per POST /events; more is refused (413), never cut, so the client can resend
 const MAX_BODY = 1 << 20;
 const WAITER_TTL_MS = 30e3; // a waiter whose hook has not polled /admit for this long has gone away
@@ -53,7 +56,8 @@ function openPids(events, host, gone = goneMap(events)) {
   return [...seen].filter(([p, ts]) => !((gone.get(`${host}:${p}`) || -1) >= ts)).map(([p]) => p).slice(0, 100);
 }
 
-// Queue logic over a storage interface: add(events), since(ts) -> events in ts order, prune(beforeTs).
+// Queue logic over a storage interface: add(events), since(ts) -> events in ts order, prune(beforeTs),
+// after(id, fromTs, limit) -> {events in arrival order, cursor: last id returned, else min(id, last stored id)}.
 export class Queue {
   constructor(store, env = {}, now = () => Date.now()) {
     this.store = store;
@@ -68,7 +72,9 @@ export class Queue {
     const url = new URL(req.url);
     try {
       if (req.method === 'GET' && url.pathname === '/events') {
-        return json({ events: this.store.since((Number(url.searchParams.get('since')) || 0) + 1).slice(0, 5000) });
+        const q = url.searchParams;
+        if (q.has('after')) return json(this.store.after(Number(q.get('after')) || 0, Number(q.get('from')) || 0, PAGE));
+        return json({ events: this.store.since((Number(q.get('since')) || 0) + 1).slice(0, PAGE) });
       }
       if (req.method !== 'POST' || (url.pathname !== '/events' && url.pathname !== '/admit')) return json({ error: 'not found' }, 404);
       if (Number(req.headers.get('content-length')) > MAX_BODY) return json({ error: 'too large' }, 413);
@@ -148,6 +154,17 @@ export function sqlStore(sql) {
   return {
     add(events) { for (const e of events) sql.exec('INSERT INTO events (ts, body) VALUES (?, ?)', e.ts, JSON.stringify(e)); },
     since(ts) { return sql.exec('SELECT body FROM events WHERE ts >= ? ORDER BY ts, id', ts).toArray().map((r) => JSON.parse(r.body)); },
+    after(id, from, limit) {
+      const num = (q, ...a) => Number((sql.exec(q, ...a).toArray()[0] || {}).m) || 0;
+      const last = num('SELECT MAX(id) AS m FROM events');
+      // with `from`, start at the window's first id (found on the ts index) instead of scanning 7 days by id;
+      // every row with ts >= from has an id >= it (a row's ts is never after its arrival)
+      if (from > 0) { const first = num('SELECT MIN(id) AS m FROM events WHERE ts >= ?', from); id = Math.max(id, first ? first - 1 : last); }
+      const rows = sql.exec('SELECT id, body FROM events WHERE id > ? AND ts >= ? ORDER BY id LIMIT ?', id, from, limit).toArray();
+      if (rows.length) return { events: rows.map((r) => JSON.parse(r.body)), cursor: Number(rows[rows.length - 1].id) };
+      // a last id below the client's cursor means the store was reset; an empty table keeps the cursor
+      return { events: [], cursor: last ? Math.min(id, last) : id };
+    },
     prune(before) { sql.exec('DELETE FROM events WHERE ts < ?', before); },
   };
 }
