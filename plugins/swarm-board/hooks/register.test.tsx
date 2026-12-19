@@ -3,7 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import expected from './__fixtures__/parity.expected.js'
 import parityLog from './__fixtures__/parity.jsonl.js'
 import { checkColors } from './make-colors.js'
-import { backdrop as backdropSvg, build, labSvg, marketSvg } from './register'
+import { backdrop as backdropSvg, build, labSvg, markStuck, marketSvg } from './register'
 import { SCENE_BACK, SCENE_MS, SCENE_NORMAL, SCENE_OUT } from './scene.js'
 
 const NOW = 1_800_000_000_000
@@ -50,8 +50,9 @@ test('agents and tasks come from the event log, on terminal and desktop', async 
   }
 })
 
-const engine = (on: any, log = LOG, remote = { text: '', mtimeMs: 0 }) => {
-  const file = (p: string) => (p.endsWith('remote-events.jsonl') ? remote : { text: log, mtimeMs: 1 })
+// other: more files by path (an agent's transcript) as {text, mtimeMs}
+const engine = (on: any, log = LOG, remote = { text: '', mtimeMs: 0 }, other: Record<string, { text: string; mtimeMs: number }> = {}) => {
+  const file = (p: string) => other[p] ?? (p.endsWith('remote-events.jsonl') ? remote : { text: log, mtimeMs: 1 })
   on('command.register', () => ({ value: { command: 'swarm-board' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
@@ -108,6 +109,43 @@ test('the band above the prompt lists running swarm agents', async ($, on) => {
     expect(await ui.find({ type: 'Text', text: /Add multiply/ })).toBeFalsy()
     await ui.unmount()
   }
+})
+
+test('markStuck(): a running agent silent for stuckMs is marked, as dashboard/lib.js; status unchanged', async () => {
+  const { tasks } = build([
+    { ts: NOW - 5e6, ev: 'agent_start', sid: 's', aid: 'old', type: 'tester', tp: '/t/old.jsonl' },
+    { ts: NOW - 5e6, ev: 'agent_start', sid: 's', aid: 'fresh', type: 'tester', tp: '/t/fresh.jsonl' },
+    { ts: NOW - 5e6, ev: 'agent_start', sid: 's', aid: 'nofile', type: 'tester', tp: '/t/none.jsonl' },
+    { ts: NOW - 5e6, ev: 'agent_start', sid: 's', aid: 'notp', type: 'tester' },
+    { ts: NOW - 5e6, ev: 'agent_start', sid: 's', aid: 'done', type: 'tester', tp: '/t/old.jsonl' },
+    { ts: NOW - 1e6, ev: 'agent_stop', sid: 's', aid: 'done', type: 'tester', last: 'Status: completed' },
+  ], NOW)
+  const mt = new Map([['/t/old.jsonl', NOW - 3000e3], ['/t/fresh.jsonl', NOW - 60e3]])
+  const marked = markStuck(tasks, NOW, mt, 2700e3)
+  expect(marked.map(t => [t.id, t.status, t.stuck ?? false, t.silentMs ?? null])).toEqual([
+    ['old', 'running', true, 3000e3], ['fresh', 'running', false, 60e3], ['nofile', 'running', false, null],
+    ['notp', 'running', false, null], ['done', 'completed', false, null]])
+  // marks are recomputed, never sticky: the agent wrote again
+  expect(markStuck(marked, NOW, new Map([['/t/old.jsonl', NOW]]), 2700e3)[0]!.stuck).toBeUndefined()
+})
+
+const STUCK_TP = '/home/me/.claude/projects/p/s1/subagents/agent-a9.jsonl'
+const STUCK_LOG = JSON.stringify({ ts: NOW - 4000e3, ev: 'agent_start', sid: 's1', cwd: '/w/demo', aid: 'a9', type: 'tester', tp: STUCK_TP }) + '\n'
+test('the pane and the band mark a stuck agent; it still shows running in its slot', async ($, on) => {
+  engine(on, STUCK_LOG, undefined, { [STUCK_TP]: { text: '{}', mtimeMs: NOW - 3000e3 } })
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(pane('terminal'))
+  expect((await ui.find({ type: 'Text', text: /STUCK/ }))?.text).toBe('⚠ STUCK')
+  await ui.press({ key: 'tab-tasks' })
+  expect((await ui.find({ type: 'Text', text: /STUCK/ }))?.text).toBe('⚠ STUCK 50m')
+  await ui.unmount()
+  const band = await $.ui.mount({
+    plugin: 'swarm-board', component: 'AbovePrompt', surface: 'terminal',
+    props: { hasSurvey: false, isCollapsed: false, isWorking: true, maxRows: 10, bodyColumns: 100,
+      scroll: { offset: 0, bodyRows: 10 }, view: {} },
+  } as const)
+  expect((await band.find({ type: 'Text', text: /stuck/ }))?.text).toBe('⚠ Tester stuck? silent 50m 00s · tester · 1h 6m')
+  await band.unmount()
 })
 
 // Every coder busy, so 'Fourth slice' waits; 'Wait then run' waited 10s and got Coder 1;

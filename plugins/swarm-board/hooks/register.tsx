@@ -25,6 +25,7 @@ const STALE_MS = 6 * 3600e3
 const RESERVE_MS = 60e3 // a granted dispatch holds a slot this long while waiting for its agent_start
 const DEFAULT_MAX_WAIT_S = 1800 // SWARM_QUEUE_MAX_WAIT_S default, as in dashboard/lib.js
 const REMOTE_FRESH_MS = 90e3 // an older copy of the other machines' events is ignored, as in dashboard/lib.js
+const DEFAULT_STUCK_S = 2700 // SWARM_STUCK_S default, as in dashboard/lib.js
 
 const snapshot = atom({ plugin: 'swarm-board', key: 'snapshot' } as const,
   { agents: [], tasks: [], at: 0, source: '' } as Snapshot, { shape: 'snapshot-1' })
@@ -174,6 +175,7 @@ export function build(events: Ev[], now: number, maxWaitMs = DEFAULT_MAX_WAIT_S 
         start: e.ts, end: null, cost: null, model: null, requestedBy: 'Lead', cwd: e.cwd ?? '' }
       if (d?.tuid) t.tuid = d.tuid
       if (d && waited.has(d)) t.waitedMs = waited.get(d)
+      if (e.tp) t.tp = e.tp
       t.agent = slotFor(e.type)
       byAid.set(e.aid, t); sidOf.set(t, e.sid); tasks.push(t); lastSeen.set(t.agent, e.ts)
       if (e.host) procOf.set(t, { ...e, cpid: e.cpid || d?.cpid })
@@ -582,6 +584,7 @@ let remotePath = ''
 let maxWaitMs = 0
 let sessionId = ''
 let seen = ''
+let stuckMs = DEFAULT_STUCK_S * 1000
 
 // The newest MAX_READ of a JSONL file as events; [] when missing. `fresh` false: ignore it, and so a copy of
 // the other machines' events older than REMOTE_FRESH_MS (sync stopped, queue unreachable) shows nothing.
@@ -607,6 +610,18 @@ async function readLog($: EngineInterface, path: string, st: { size: number } | 
   return events
 }
 
+// Display only, as dashboard/lib.js buildState: a running agent whose transcript (tp) has been silent stuckMs is
+// marked stuck; it keeps its status and its slot. mtimes: tp -> mtimeMs, missing = unknown (never stuck).
+export function markStuck(tasks: SwarmTask[], now: number, mtimes: Map<string, number>, stuckMs: number): SwarmTask[] {
+  return tasks.map(t => {
+    const { stuck, silentMs, ...rest } = t
+    const m = t.status === 'running' && t.tp ? mtimes.get(t.tp) : undefined
+    if (m === undefined) return rest
+    const silent = Math.max(0, now - m)
+    return silent >= stuckMs ? { ...rest, silentMs: silent, stuck: true } : { ...rest, silentMs: silent }
+  })
+}
+
 // Merge another machine's events into this one's: deduped (two syncs may both append), in ts order.
 export function mergeEvents(local: Ev[], remote: Ev[]): Ev[] {
   if (!remote.length) return local
@@ -626,19 +641,33 @@ async function refresh($: EngineInterface) {
       const w = Number((await $.env.get('SWARM_QUEUE_MAX_WAIT_S')) || DEFAULT_MAX_WAIT_S)
       maxWaitMs = (Number.isFinite(w) && w > 0 ? w : DEFAULT_MAX_WAIT_S) * 1000
       try { sessionId = await $.session.id() } catch { /* unknown: the Lead row shows no model */ }
+      const k = Number((await $.env.get('SWARM_STUCK_S')) || DEFAULT_STUCK_S)
+      stuckMs = (Number.isFinite(k) && k > 0 ? k : DEFAULT_STUCK_S) * 1000
     }
     const stat = async (p: string) => { try { return await $.fs.stat(p) } catch { return null } }
+    // Transcripts of running agents, stat'ed on every poll: silence grows while the log stays unchanged.
+    const stuck = async (tasks: SwarmTask[]) => {
+      const mtimes = new Map<string, number>()
+      for (const t of tasks) {
+        if (t.status !== 'running' || !t.tp || mtimes.has(t.tp)) continue
+        const m = await stat(t.tp)
+        if (m) mtimes.set(t.tp, m.mtimeMs)
+      }
+      return markStuck(tasks, now, mtimes, stuckMs)
+    }
     const st = await stat(logPath)
     let rst = await stat(remotePath)
     if (rst && now - rst.mtimeMs > REMOTE_FRESH_MS) rst = null
     const key = `${st?.size}:${st?.mtimeMs}|${rst?.size}:${rst?.mtimeMs}`
     if (key === seen) {
-      await update($, snapshot, s => ({ ...s, at: now })) // keep ages/elapsed ticking
+      const tasks = await stuck((await read($, snapshot)).tasks)
+      await update($, snapshot, s => ({ ...s, tasks, at: now })) // keep ages/elapsed (and silence) ticking
       return
     }
     seen = key
     const events = mergeEvents(await readLog($, logPath, st), await readLog($, remotePath, rst))
-    const { agents, tasks } = build(events, now, maxWaitMs, sessionId)
+    const built = build(events, now, maxWaitMs, sessionId)
+    const agents = built.agents, tasks = await stuck(built.tasks)
     await update($, snapshot, () => ({ agents, tasks, at: now, source: logPath }))
     // Store who is busy only when that changes, so the backdrop redraws only then.
     const busy = st || rst ? agents.filter(a => a.status === 'busy').map(a => a.name) : null
@@ -773,7 +802,9 @@ export const register: Register = on => {
                   <Box width={16} flexShrink={0} paddingRight={1}>
                     <Button key={`agent-${a.name}`} plain onPress={() => setView({ tab: 'tasks', filter: a.name, page: 0, open: null })}><Text bold wrap="truncate-end">{a.icon} {a.name}</Text></Button>
                   </Box>
-                  <Cell w={9} color={STATUS_COLOR[a.status]}>● {a.status.toUpperCase()}</Cell>
+                  {snap.tasks.some(t => t.stuck && t.agent === a.name)
+                    ? <Cell w={9} color="error">⚠ STUCK</Cell>
+                    : <Cell w={9} color={STATUS_COLOR[a.status]}>● {a.status.toUpperCase()}</Cell>}
                   <Box width={capW} flexShrink={0} paddingRight={1} flexDirection="row">
                     <Text tabular>{a.active} / {a.capacity}</Text>
                     {a.queued ? <Text dimColor wrap="truncate-end"> +{a.queued}{wide ? ' waiting' : ''}</Text> : null}
@@ -800,6 +831,7 @@ export const register: Register = on => {
             <Text><Badge s={open.status} />  {open.agent || '—'} ({open.type}) · requested by {open.requestedBy}</Text>
             {open.status === 'queued' ? <Text color="suggestion">Waiting for a free {typeLabel(open.type)} agent… ({dur(now - open.start)})</Text> : null}
             {open.waitedMs != null ? <Text dimColor>Waited {dur(open.waitedMs)} for a free slot</Text> : null}
+            {open.stuck ? <Text color="error" wrap="wrap">⚠ Stuck? Its transcript has been silent {dur(open.silentMs ?? 0)}. It still holds its slot: stop it (TaskStop {open.id}) to free it.</Text> : null}
             <Text dimColor>{modelName(open.model)} · {money(open.cost)} · {dur((open.end ?? now) - open.start)} · {new Date(open.start).toLocaleString()}</Text>
             {open.tokens ? <Text dimColor>tokens: {open.tokens.input + open.tokens.cacheRead + open.tokens.cacheWrite} in · {open.tokens.output} out</Text> : null}
             <Text dimColor>{open.cwd}</Text>
@@ -826,7 +858,9 @@ export const register: Register = on => {
                 <Box width={wide ? 40 : 28} flexShrink={0} paddingRight={1}>
                   <Button key={`task-${t.id}`} plain onPress={() => setView({ open: t.id })}><Text wrap="truncate-end">{firstLine(t.desc) || t.id}</Text></Button>
                 </Box>
-                <Cell w={13} color={STATUS_COLOR[t.status]}>{statusIcon(t.status)} {t.status.toUpperCase()}</Cell>
+                {t.stuck
+                  ? <Cell w={13} color="error">⚠ STUCK {Math.floor((t.silentMs ?? 0) / 60e3)}m</Cell>
+                  : <Cell w={13} color={STATUS_COLOR[t.status]}>{statusIcon(t.status)} {t.status.toUpperCase()}</Cell>}
                 <Cell w={9} right>{money(t.cost)}</Cell>
                 {wide ? <Cell w={17}>{modelName(t.model)}</Cell> : null}
                 <Cell w={12} dim={!t.agent}>{t.agent || '—'}</Cell>
@@ -903,7 +937,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {running.map(t => (
-          <Box key={t.id}><Text dimColor wrap="truncate-end">● {t.agent} · {firstLine(t.desc)} · {dur(now - t.start)}</Text></Box>
+          <Box key={t.id}><Text dimColor wrap="truncate-end">{t.stuck ? `⚠ ${t.agent} stuck? silent ${dur(t.silentMs ?? 0)}` : `● ${t.agent}`} · {firstLine(t.desc)} · {dur(now - t.start)}</Text></Box>
         ))}
         {queued.slice(0, 2).map(t => (
           <Box key={t.id}><Text dimColor wrap="truncate-end">◌ Waiting for a {typeLabel(t.type)} · {firstLine(t.desc)} · {dur(now - t.start)}</Text></Box>

@@ -112,6 +112,8 @@ không bao giờ phải xếp hàng. Công suất lấy từ roster (`slots` × 
 - `SWARM_QUEUE_MAX_WAIT_S` (mặc định 1800): chờ quá thời gian này thì task bị từ chối, kèm lý do. Hook PreToolUse
   có timeout 1900 giây nên giá trị bị chặn ở tối đa 1850 giây.
 - `SWARM_QUEUE_POLL_MS` (mặc định 2000): bao lâu kiểm tra lại một lần.
+- `SWARM_STUCK_S` (mặc định 2700): agent đang chạy có transcript im lặng quá thời gian này bị đánh dấu `stuck` trên
+  dashboard và pane. Chỉ để hiển thị: agent vẫn giữ chỗ; dừng nó bằng `TaskStop <agentId>` thì chỗ mới được trả.
 - Chỗ được cấp giữ tối đa 60 giây chờ agent khởi động. Nếu lời gọi Agent bị bước kiểm tra quyền từ chối sau khi đã được
   cấp chỗ, hook `PermissionDenied` ghi `denied` và trả chỗ ngay, task đó không hiện trên bảng.
 - Phiên được resume (`--resume`/`--continue`) là tiến trình mới: agent của tiến trình cũ được tính là đã dừng, không giữ chỗ.

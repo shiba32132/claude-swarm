@@ -226,3 +226,21 @@ test('buildState: the Lead row shows the model of the given session only (none w
   assert.equal(lead({ sid: 'mine' }).model, 'claude-opus-5-5');
   assert.equal(lead({}).model, null);
 });
+
+test('buildState: a running agent whose transcript is silent for stuckMs is marked stuck (display only)', () => {
+  const now = 10_000_000;
+  const ev = [
+    { ts: now - 5e6, ev: 'agent_start', sid: 's', aid: 'old', type: 'tester', cpid: process.pid, tp: '/t/old.jsonl' },
+    { ts: now - 5e6, ev: 'agent_start', sid: 's', aid: 'fresh', type: 'tester', cpid: process.pid, tp: '/t/fresh.jsonl' },
+    { ts: now - 5e6, ev: 'agent_start', sid: 's', aid: 'nofile', type: 'tester', cpid: process.pid, tp: '/t/none.jsonl' },
+    { ts: now - 5e6, ev: 'agent_start', sid: 's', aid: 'notp', type: 'tester', cpid: process.pid },
+    { ts: now - 5e6, ev: 'agent_start', sid: 's', aid: 'done', type: 'tester', cpid: process.pid, tp: '/t/old.jsonl' },
+    { ts: now - 1e6, ev: 'agent_stop', sid: 's', aid: 'done', type: 'tester', last: 'Status: completed' },
+  ];
+  const mt = { '/t/old.jsonl': now - 3000e3, '/t/fresh.jsonl': now - 60e3 };
+  const s = lib.buildState(ev, now, R, { mtime: (p) => mt[p] ?? null, stuckMs: 2700e3 });
+  const by = Object.fromEntries(s.tasks.map((t) => [t.id, [t.status, t.stuck ?? false, t.silentMs ?? null]]));
+  assert.deepEqual(by, { old: ['running', true, 3000e3], fresh: ['running', false, 60e3], nofile: ['running', false, null],
+    notp: ['running', false, null], done: ['completed', false, null] });
+  assert.equal(s.agents.find((a) => a.name === 'Tester').active, 4, 'a stuck agent still counts as running');
+});

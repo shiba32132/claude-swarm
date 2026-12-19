@@ -150,6 +150,10 @@ function pidAlive(pid) {
 }
 const memoAlive = () => { const m = new Map(); return (pid) => { if (!m.has(pid)) m.set(pid, pidAlive(pid)); return m.get(pid); }; };
 
+// Seconds of transcript silence after which the board marks a running agent stuck (display only).
+const stuckMs = () => { const s = Number(process.env.SWARM_STUCK_S); return (s > 0 ? s : 2700) * 1000; };
+const mtimeOf = (p) => { try { return fs.statSync(p).mtimeMs; } catch { return null; } };
+
 // Busy count and still-waiting queue entries for one role, from the event log.
 function queueState(type, events = readEvents(QUEUE_TAIL_BYTES), now = Date.now()) {
   return core.queueState(type, events, now, { cap: capacityOf(type), alive: memoAlive(), maxWaitMs: maxWaitMs() });
@@ -242,8 +246,8 @@ function remoteRequest(cfg, method, p, body, timeoutMs = remoteTimeoutMs()) {
 
 // Replay the event log into { agents, tasks }. Deterministic given (events, now, roster, opts): task ids are
 // lead `${sid}:${ts}`, worker = agent id, queued `q:<tuid>`, so the pane can replay the same fixture.
-// opts.alive(pid) (default: process liveness) and opts.maxWaitMs (default: maxWaitMs()) are the only
-// inputs from the environment. opts.sid: the viewer's session, whose model the Lead row shows (none without).
+// opts.alive(pid) (default: process liveness), opts.maxWaitMs (default: maxWaitMs()), opts.mtime(path) and
+// opts.stuckMs (default: stuckMs()) are the only inputs from the environment. opts.sid: the viewer's session, whose model the Lead row shows (none without).
 // Events with a `host` come from another machine (allEvents): their pids mean nothing here, they end by the
 // shared queue's proc_gone {host, pids} instead.
 function buildState(events = allEvents(), now = Date.now(), R = roster(), opts = {}) {
@@ -323,6 +327,7 @@ function buildState(events = allEvents(), now = Date.now(), R = roster(), opts =
         status: 'running', start: e.ts, end: null, sid: e.sid, cwd: e.cwd, requestedBy: 'Lead', background: d && d.bg,
         cpid: e.cpid || (d && d.cpid), host: e.host };
       if (d && d.waitedMs != null) t.waitedMs = d.waitedMs;
+      if (e.tp) t.tp = e.tp;
       t.agent = slotFor(e.type, e.aid);
       byAgentId.set(e.aid, t); tasks.push(t); lastSeen.set(t.agent, e.ts);
     } else if (e.ev === 'agent_stop') {
@@ -352,6 +357,16 @@ function buildState(events = allEvents(), now = Date.now(), R = roster(), opts =
     // a waiter that outlived the max wait without a timeout event, or whose hook process died
     else if (t.status === 'queued' && now - t.start > maxWait + RESERVE_MS) { t.status = 'interrupted'; t.end = t.start + maxWait + RESERVE_MS; }
     else if (t.status === 'queued' && deadAt(t, t.pid)) { t.end = deadAt(t, t.pid); t.status = 'interrupted'; }
+  }
+  // Display only: an agent whose transcript has been silent for stuckMs is marked stuck; it keeps its slot and its
+  // status (only TaskStop / its end frees the slot). No transcript (or no tp): silence unknown, never stuck.
+  const mtime = opts.mtime || mtimeOf, stuckAfter = opts.stuckMs ?? stuckMs();
+  for (const t of tasks) {
+    if (t.status !== 'running' || !t.tp) continue;
+    const m = mtime(t.tp);
+    if (m == null) continue;
+    t.silentMs = Math.max(0, now - m);
+    if (t.silentMs >= stuckAfter) t.stuck = true;
   }
   const queuedOf = (type) => tasks.filter((t) => t.status === 'queued' && t.type === type).length;
 

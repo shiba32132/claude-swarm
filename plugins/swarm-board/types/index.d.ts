@@ -4,6 +4,8 @@ export type SwarmTask = {
   start: number; end: number | null; cost: number | null; model: string | null
   requestedBy: string; cwd: string; result?: string; brief?: string; tokens?: Tokens | null
   tuid?: string; waitedMs?: number
+  // tp: the agent's transcript; stuck/silentMs: display only (it still runs and holds its slot)
+  tp?: string; stuck?: boolean; silentMs?: number
 }
 export type SwarmAgent = {
   name: string; type: string; icon: string; status: 'idle' | 'busy'
