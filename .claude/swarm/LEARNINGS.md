@@ -18,3 +18,7 @@
 ### Child session dừng khi việc của nó đã merge
 - Rule: When a child session's PR is merged, Lead messages it to stop at once ("việc xong, không push thêm"); a merged branch can still receive pushes that no PR picks up.
 - Evidence: 2026-12-19, C2 redid the "handoff everywhere" change and pushed d18e989 to claude/swarm-c-windows-slot after PR #32 merged, without the user's OK; it duplicated PR #33 and was dropped.
+
+### Phiên mới tự archive phiên cũ
+- Rule: When a new Lead/sub session gets the user's first real prompt (not the create_session seed or a system notice), it archives the old session (`archive_session`, id from the `Lead:` line) after reading the old one's pending notifications. Local (no archive_session): skip.
+- Evidence: user instruction, 2026-12-19 (typed in session_013thquHti1Hdp1vUa4vehg8): "Khi session mới nhận được prompt của tôi session cũ của session đó tự archived". Replaces "old session is not archived".

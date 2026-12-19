@@ -31,7 +31,8 @@ Only at a natural break, and only if: no running workers, no pending user questi
 2. `create_session` with the same repo (`source_url`), `source_revision` = the pushed branch, the handoff inline as `prompt` plus "Read carefully and continue".
 3. Tell the user in one line with the new link. A sub session also `send_message`s its Lead: "<old> moved to <new>".
 4. New Lead, on start: `send_message` each child "Lead moved to <new id>; report to it from now on".
-5. The old session stops working and is not archived; if it still gets a message, forward it to the new session and reply to the sender with the new id.
+5. The old session stops working; until archived, if it still gets a message, it forwards it to the new session and replies to the sender with the new id.
+6. New session, on the user's first real prompt (not the `create_session` seed or a system notice): read the old session's pending notifications if any, then `archive_session` the old session (id from the prompt's `Lead:` line).
 A sub reports to the newest Lead id it was told, else the `Lead:` line of its prompt, else `@parent`.
 
 **Local**:
