@@ -240,7 +240,7 @@ test('queued tasks show in the pane, the band and the Agent row', async ($, on) 
 // Parity with dashboard/lib.js buildState: same fixture, same tasks in the same order.
 // (JS copies of the dashboard's fixtures; dashboard/test/fixture-copy.test.js keeps them in step.)
 test('build() replays the shared fixture like dashboard/lib.js', async () => {
-  const events = parityLog.split('\n').filter(Boolean).map(l => JSON.parse(l))
+  const events = parityLog.split('\n').filter(Boolean).map((l: string) => JSON.parse(l))
   const { tasks } = build(events, expected.now)
   expect(tasks.map(t => ({ id: t.id, status: t.status, agent: t.agent, waitedMs: t.waitedMs ?? null }))).toEqual(expected.tasks)
   // every interrupted task is closed
@@ -974,8 +974,9 @@ function plates(list: unknown, who: 'assistant' | 'user') {
     const lum = (h: string) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)
       .map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((t, c, i) => t + c * [0.2126, 0.7152, 0.0722][i]!, 0)
     const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05) }
-    for (const { color } of v!.paths as { color: string }[]) {
-      if (!color.startsWith('#')) continue
+    for (const p of v!.paths) {
+      const color = typeof p === 'object' ? p.color : undefined
+      if (typeof color !== 'string' || !color.startsWith('#')) continue
       expect(color).toMatch(/^#[0-9a-f]{6}$/i)
       expect(Math.min(ratio(color, '#ffffff'), ratio(color, '#f3ead8'))).toBeGreaterThanOrEqual(3)
     }
