@@ -22,12 +22,17 @@ const deadPid = () => spawnSync(process.execPath, ['-e', '0']).pid;
 const localEvents = (h) => { try { return fs.readFileSync(path.join(h, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
 
 // The Worker (auth + Queue over an in-memory store) served over HTTP, like workers.dev.
-async function startQueue() {
+// legacy: a server from before cursors (GET /events?after= is ignored).
+async function startQueue({ legacy = false } = {}) {
   const w = await import('../../queue-server/worker.js');
   const rows = [];
   const store = {
     add: (evs) => { for (const e of evs) rows.push({ ...e }); },
     since: (ts) => rows.filter((e) => e.ts >= ts).sort((a, b) => a.ts - b.ts),
+    after: (id, from, limit) => {
+      const evs = rows.filter((e) => rows.indexOf(e) + 1 > id && e.ts >= from).slice(0, limit);
+      return { events: evs, cursor: evs.length ? rows.indexOf(evs[evs.length - 1]) + 1 : (rows.length ? Math.min(id, rows.length) : id) };
+    },
     prune: () => {},
   };
   const queue = new w.Queue(store, {});
@@ -37,7 +42,9 @@ async function startQueue() {
     for await (const c of req) body += c;
     const headers = {};
     if (req.headers.authorization) headers.authorization = req.headers.authorization;
-    const r = await w.default.fetch(new Request(`http://q${req.url}`, { method: req.method, headers, body: req.method === 'POST' ? body : undefined }), env);
+    const u = new URL(`http://q${req.url}`);
+    if (legacy) u.searchParams.delete('after');
+    const r = await w.default.fetch(new Request(u, { method: req.method, headers, body: req.method === 'POST' ? body : undefined }), env);
     res.writeHead(r.status, { 'content-type': 'application/json' });
     res.end(await r.text());
   });
@@ -320,6 +327,40 @@ test('board: sync.pull pages past this host\'s events and keeps only the others\
     assert.equal(r.since, now - 1);
     await assert.rejects(sync.pull({ url: q.url, token: 'wrong' }, 0, 'me'), /HTTP 401/);
   } finally { q.close(); }
+});
+
+test('board: sync.step copies a late event of another host (spool sent with its old ts); an old server still works', async () => {
+  for (const legacy of [false, true]) {
+    const q = await startQueue({ legacy });
+    const h = home(q.url, { host: 'me' });
+    const prev = process.env.SWARM_HOME;
+    try {
+      const now = Date.now();
+      q.rows.push({ ts: now - 2000, ev: 'lead_start', sid: 'x', host: 'other' });
+      process.env.SWARM_HOME = h;
+      delete require.cache[require.resolve('../lib')]; delete require.cache[require.resolve('../sync')];
+      const sync = require('../sync');
+      const cfg = { url: q.url, token: TOKEN };
+      const st = { fresh: true, since: 0, after: null };
+      assert.equal(await sync.step(cfg, st), 1);
+      assert.equal(st.after, legacy ? null : 1);
+      q.rows.push({ ts: now - 5000, ev: 'agent_stop', sid: 'late', host: 'spooled' }); // arrives now, keeps its old ts
+      assert.equal(await sync.step(cfg, st), legacy ? 0 : 1, legacy ? 'an old server only filters by ts' : 'the late event is copied');
+      if (!legacy) {
+        const copied = fs.readFileSync(path.join(h, 'remote-events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).sid);
+        assert.deepEqual(copied, ['x', 'late']);
+        q.rows.length = 0; q.rows.push({ ts: now, ev: 'lead_start', sid: 'new', host: 'other' }); // store reset: the cursor goes back, the next step pulls afresh
+        assert.equal(await sync.step(cfg, st), 0);
+        assert.equal(st.fresh, true);
+        assert.equal(await sync.step(cfg, st), 1);
+        assert.equal(st.after, 1);
+      }
+    } finally {
+      if (prev === undefined) delete process.env.SWARM_HOME; else process.env.SWARM_HOME = prev;
+      delete require.cache[require.resolve('../lib')]; delete require.cache[require.resolve('../sync')];
+      q.close();
+    }
+  }
 });
 
 test('board: sync waits longer while nothing changes (10 -> 20 -> 40 -> 60 s) and drops back on any change', () => {
