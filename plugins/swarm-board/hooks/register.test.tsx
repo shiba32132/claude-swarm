@@ -56,8 +56,11 @@ test('agents and tasks come from the event log, on terminal and desktop', async 
 // rotated: the text of events.1.jsonl (none when undefined), as the hook leaves it past 32 MB
 // other: more files by path (an agent's transcript) as {text, mtimeMs}
 const engine = (on: any, log = LOG, remote = { text: '', mtimeMs: 0 }, rotated?: string, other: Record<string, { text: string; mtimeMs: number }> = {}) => {
+  // On Windows the engine hands the hooks a resolved path (drive letter, backslashes): match on the POSIX form.
+  const posix = (p: string) => p.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '')
   const file = (p: string) => {
-    if (other[p]) return other[p]
+    const hit = Object.keys(other).find(k => posix(k) === posix(p))
+    if (hit) return other[hit]!
     if (p.endsWith('events.1.jsonl')) { if (rotated === undefined) throw new Error('ENOENT'); return { text: rotated, mtimeMs: 1 } }
     return p.endsWith('remote-events.jsonl') ? remote : { text: log, mtimeMs: 1 }
   }
