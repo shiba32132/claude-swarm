@@ -6,5 +6,5 @@ The root `CLAUDE.md` is the conventions block `install.js` copies into every use
 - prChecks: `npm test`; for `plugins/swarm-board` also `cd plugins/swarm-board && claude plugin test . && claude plugin validate .`
 - mergeChecks: prChecks green (the repo has no CI)
 - allowMerge: false (the user merges on GitHub)
-- prReview: before pushing for a PR, even for small tasks Lead did itself, a `reviewer` (`model: "sonnet"`, `Axis: both`) quick-checks the commits to be pushed; fix its findings first
+- prReview: before pushing for a PR, Lead reviews the commits to be pushed itself when the diff is ≤ ~50 lines and not risky (read the diff, run prChecks). A `reviewer` (`model: "sonnet"`, `Axis: both`, pinned to the diff range) is used when the diff is larger or touches `install.js`, hook commands or Windows-sensitive code. Fix findings before pushing.
 - review: changes to `install.js` or hook commands must keep Windows working (absolute `node.exe`, `cmd /c` quoting); bump the swarm-board version in both `plugins/swarm-board/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`

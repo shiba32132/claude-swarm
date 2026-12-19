@@ -5,3 +5,8 @@
 - When a plugin update does not show up in the desktop app, check `~/.claude/swarm/marketplace`: the app installs from that local copy, which only changes when `install.js` reruns (or the auto-update, every 15 min since 0.1.8). Evidence: 2026-12-09, Settings showed v0.1.6 while the app ran 0.1.5 code.
 - When a plugin must load in every cloud session, install it from the cloud environment's Setup script, not only from a repo's SessionStart hook: repo hooks run only in sessions that have that repo attached. Evidence: 2026-12-10, a cloud session opened without claude-swarm had an empty `/home/user` and no cho-saigon until installed by hand.
 - When a swarm-board theme style sets a message or tool row's colors over the backdrop, give it a nearly solid backgroundColor (≥ ~90% alpha): the desktop app drops translucent ones (70%/75%) back to its own colors without telling the mod, and `claude plugin test` can't catch it. Evidence: 2026-12-11, 0.4.1's lab reply glass and sticker box never drew on the desktop app.
+
+### Lead tự viết handoff và tạo session mới, không hỏi trước
+- Rule: When a session is long or a handoff is needed, Lead writes the handoff itself (skill `handoff`, files in `thoughts/shared/plans/`) and creates the new session (`create_session`) without asking first. Still: never commit or push to the base branch, never deploy; push only to the session's outcome branch.
+- Evidence: user instruction, 2026-12-19: "Các phiên session về sau rule handoff sẽ là tự viết handoff và đẩy session mới khi cần thiết". Earlier rule (lead.md, hook text) said to only offer and wait for a yes.
+- Scope: swarm Lead sessions in this repo (claude-swarm). Note: lead.md and the lead-reminder hook still say "offer and wait" — not yet updated.
