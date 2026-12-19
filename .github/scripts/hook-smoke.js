@@ -4,6 +4,7 @@
 // cmd.exe twice (as Node's shell option passes it, and raw `cmd /c <command>`, which strips the first and last quote
 // of a line with more than two) and through Git Bash when present. Usage: node .github/scripts/hook-smoke.js <home>
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
@@ -41,7 +42,9 @@ for (const [event, groups] of Object.entries(settings.hooks || {})) {
     for (const h of g.hooks || []) {
       for (const [name, mk] of shells) {
         const [file, args, opts] = mk(h.command);
-        const r = spawnSync(file, args, { ...opts, env, input: JSON.stringify(sample(event, g.matcher)), encoding: 'utf8', timeout: 30000 });
+        // A fresh swarm state per run: earlier runs' queue slots must not make this one wait.
+        const runEnv = { ...env, SWARM_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-smoke-')) };
+        const r = spawnSync(file, args, { ...opts, env: runEnv, input: JSON.stringify(sample(event, g.matcher)), encoding: 'utf8', timeout: 30000 });
         runs++;
         const bad = r.error || r.status !== 0 || (r.stderr || '').trim();
         if (bad) {
