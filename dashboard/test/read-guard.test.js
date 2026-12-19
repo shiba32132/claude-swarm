@@ -12,6 +12,11 @@ const big = path.join(dir, 'big.txt');
 const small = path.join(dir, 'small.txt');
 fs.writeFileSync(big, 'x'.repeat(300 * 1024));
 fs.writeFileSync(small, 'hi');
+const mid = path.join(dir, 'mid.txt'); // above the 64 KB default
+const png = path.join(dir, 'shot.PNG');
+const pdf = path.join(dir, 'doc.pdf');
+fs.writeFileSync(mid, 'x'.repeat(100 * 1024));
+for (const f of [png, pdf]) fs.writeFileSync(f, Buffer.alloc(300 * 1024));
 const run = (tool_input, env = {}) => spawnSync(process.execPath, [GUARD], { input: JSON.stringify({ tool_name: 'Read', tool_input }), env: { ...process.env, ...env }, encoding: 'utf8' });
 
 test('read-guard denies a big file read without offset/limit', () => {
@@ -30,6 +35,9 @@ test('read-guard allows limit/offset, small, missing files, a raised cap and SWA
     [{ file_path: path.join(dir, 'nope') }, {}],
     [{ file_path: big }, { SWARM_READ_MAX_KB: '400' }],
     [{ file_path: big }, { SWARM_READ_GUARD: '0' }],
+    [{ file_path: big, allow_large: true }, {}],
+    [{ file_path: png }, {}],
+    [{ file_path: pdf, pages: '1-3' }, {}],
   ]) {
     const r = run(ti, env);
     assert.equal(r.status, 0);
@@ -38,4 +46,11 @@ test('read-guard allows limit/offset, small, missing files, a raised cap and SWA
   const bad = spawnSync(process.execPath, [GUARD], { input: 'not json', encoding: 'utf8' });
   assert.equal(bad.status, 0);
   assert.equal(bad.stdout, '');
+});
+
+test('read-guard defaults to 64 KB and tells a whole-PDF read to use pages', () => {
+  assert.match(JSON.parse(run({ file_path: mid }).stdout).hookSpecificOutput.permissionDecisionReason, /^File is 100 KB\./);
+  const o = JSON.parse(run({ file_path: pdf }).stdout).hookSpecificOutput;
+  assert.equal(o.permissionDecision, 'deny');
+  assert.match(o.permissionDecisionReason, /^PDF is 300 KB\. Read it with `pages`/);
 });
