@@ -124,3 +124,48 @@ test('close on win32 refuses a start mismatch and its own chain', () => {
     assert.equal(calls.filter(([f]) => f.endsWith('taskkill.exe')).length, 0);
   }
 });
+
+test('unreadable is never taken for gone: no kill before, no "Closed" or /F after', () => {
+  const eacces = () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); };
+  const { d, out, kills } = linux(TREE, { read: eacces });
+  assert.equal(main(['close', '30', '5000'], d), 1);
+  assert.deepEqual(kills, []);
+  assert.match(out[0], /could not be read \(not checked\)/);
+
+  // Windows: PowerShell times out once taskkill was sent
+  const w = win(true);
+  const run = w.d.run;
+  let sent = false;
+  w.d.run = (file, args, opts) => {
+    if (file.endsWith('taskkill.exe')) sent = true;
+    if (sent && file.endsWith('powershell.exe')) throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' });
+    return run(file, args, opts);
+  };
+  assert.equal(main(['close', '30', '2026-12-19T03:00:00.1234567Z'], w.d), 1);
+  assert.deepEqual(w.calls.filter(([f]) => f.endsWith('taskkill.exe')).map((k) => k.slice(1)), [['/PID', '30']]);
+  assert.match(w.out[0], /may still be running/);
+});
+
+test('procInfo: no such process is null, unreadable is undefined', () => {
+  const enoent = () => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); };
+  assert.equal(procInfo(7, { platform: 'linux', read: enoent }), null);
+  assert.equal(procInfo(7, { platform: 'linux', read: () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); } }), undefined);
+  assert.equal(procInfo(7, { platform: 'darwin', run: () => { throw Object.assign(new Error('exit 1'), { status: 1, stdout: '' }); } }), null);
+  assert.equal(procInfo(7, { platform: 'win32', run: () => '' }), null);
+  assert.equal(procInfo(7, { platform: 'win32', run: () => { throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }); } }), undefined);
+});
+
+test('only the executable counts as Claude Code, not "claude" elsewhere in the command line', () => {
+  for (const [cmd, ok] of [
+    ['/opt/claude-code/bin/claude --resume', true],
+    ['"C:\\Program Files\\Claude Code\\claude.exe" Đọc plan', true],
+    ['/usr/bin/node /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js', true],
+    ['vim claude.md', false],
+    ['/usr/bin/node server.js --name claude', false],
+    ['/home/u/claude-tools/run.sh', false],
+  ]) {
+    const { d, kills } = linux({ ...TREE, 30: { ...TREE[30], cmd } });
+    assert.equal(main(['close', '30', '5000'], d), ok ? 0 : 1, cmd);
+    assert.equal(kills.length > 0, ok, cmd);
+  }
+});

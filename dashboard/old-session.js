@@ -18,9 +18,17 @@ const defaults = () => ({
   parent: lib.parentOf,
 });
 const exec = (d, file, args) => String(d.run(file, args, { encoding: 'utf8', windowsHide: true, timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] }));
-const isClaude = (cmd) => /claude/i.test(cmd || '');
+// Claude Code itself: the executable (argv[0]) is claude / claude.exe, or node / bun running a claude-code package.
+// "claude" elsewhere in the line (a prompt, an editor opening claude.md) does not count.
+function isClaude(cmd) {
+  const m = String(cmd || '').trim().match(/^"([^"]*)"|^\S+/);
+  const exe = m ? path.win32.basename(m[1] !== undefined ? m[1] : m[0]).toLowerCase() : '';
+  if (/^claude(\.exe)?$/.test(exe)) return true;
+  return /^(node|bun)(\.exe)?$/.test(exe) && /claude-code/i.test(cmd);
+}
 
-// { start, cmd } of a running process, or undefined. `start` has no spaces, so it is one shell word.
+// { start, cmd } of a running process, null when there is no such process, undefined when it cannot be read
+// (no access, timeout: the caller must not take that for "gone"). `start` has no spaces, so it is one shell word.
 // Linux: /proc stat field 22 (start ticks since boot); macOS: ps lstart; Windows: Win32_Process CreationDate (UTC).
 function procInfo(pid, d) {
   try {
@@ -30,7 +38,7 @@ function procInfo(pid, d) {
       start = st.slice(st.lastIndexOf(')') + 2).split(' ')[19]; // fields after comm start at field 3
       cmd = d.read(`/proc/${pid}/cmdline`).split('\0').join(' ');
     } else if (d.platform === 'win32') {
-      const [first, ...rest] = lib.runPowerShell(`$w = Get-CimInstance Win32_Process -Filter "ProcessId = ${Number(pid) || 0}"
+      const [first, ...rest] = lib.runPowerShell(`$w = Get-CimInstance Win32_Process -Filter "ProcessId = ${Number(pid) || 0}" -ErrorAction Stop
 if ($w) { $w.CreationDate.ToUniversalTime().ToString('o'); [string]$w.CommandLine }`, d.run).split(/\r?\n/);
       start = first;
       cmd = rest.join(' ');
@@ -39,8 +47,12 @@ if ($w) { $w.CreationDate.ToUniversalTime().ToString('o'); [string]$w.CommandLin
       cmd = exec(d, 'ps', ['-o', 'command=', '-p', String(pid)]);
     }
     start = String(start || '').trim().replace(/\s+/g, '_');
-    return start ? { start, cmd: String(cmd).trim() } : undefined;
-  } catch { return undefined; } // no such process, no access
+    return start ? { start, cmd: String(cmd).trim() } : null; // empty PowerShell output: no such process
+  } catch (e) {
+    if (e && e.code === 'ENOENT' && d.platform === 'linux') return null; // no /proc/<pid>
+    if (e && e.status === 1 && !String(e.stdout || '').trim() && d.platform !== 'win32') return null; // ps: no such pid
+    return undefined;
+  }
 }
 
 // This session's own process chain, from `start` up (Set of pids), or undefined when it cannot be read.
@@ -72,8 +84,10 @@ function record(d) {
 }
 
 // '' when pid still is the recorded Claude Code process, else why not.
+const UNREADABLE = 'could not be read (not checked)';
 function mismatch(pid, start, d) {
   const info = procInfo(pid, d);
+  if (info === undefined) return UNREADABLE;
   if (!info) return 'is not running';
   if (info.start !== start) return `started at ${info.start}, not ${start} (another process)`;
   if (!isClaude(info.cmd)) return 'is not Claude Code';
@@ -96,9 +110,13 @@ function close(pidArg, start, d) {
       else d.kill(pid, force ? 'SIGKILL' : 'SIGTERM');
     } catch { /* checked below */ }
   };
-  const gone = (tries) => { for (let i = 0; i < tries; i++) { d.sleep(1000); if (mismatch(pid, start, d)) return true; } return false; };
+  // The last check after waiting: gone (a reason), still there ('') or UNREADABLE, which is never taken for gone.
+  const wait = (tries) => { let m; for (let i = 0; i < tries; i++) { d.sleep(1000); m = mismatch(pid, start, d); if (m && m !== UNREADABLE) break; } return m; };
   stop(false);
-  if (!gone(5)) { stop(true); if (!gone(2)) return no('is still running'); }
+  let left = wait(5);
+  if (left === '') { stop(true); left = wait(2); } // force only a process still confirmed to be the old session
+  if (left === '') return no('is still running');
+  if (left === UNREADABLE) return no('may still be running: it could not be read after the close request');
   d.log(`Closed old session: pid=${pid}`);
   return 0;
 }
