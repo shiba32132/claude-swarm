@@ -37,6 +37,7 @@ A sub reports to the newest Lead id it was told, else the `Lead:` line of its pr
 
 **Local**:
 1. Write the handoff to `thoughts/shared/plans/YYYY-MM-DD-<slug>-handoff.md` (absolute path below as `<path>`). Prompt: `Đọc <path> và làm tiếp`.
+   Then run `node ~/.claude/swarm/app/old-session.js record` (Windows: the absolute `node.exe` and script paths, no quotes) and append its one line (`Old process: pid=<pid> start=<start> cmd=...`) to the handoff file. Script missing (installed with the board) or `unknown` → append nothing.
 2. Start the new interactive session yourself, in the same cwd (`<cwd>`):
    (Not `create_session`: it starts a cloud session, which cannot see local files.)
    - Windows: a `cmd /c` line with more than two quotes loses its first and last quote, so write a temp `.cmd` file and run it (`cmd //c <file>` from Git Bash):
@@ -49,3 +50,4 @@ A sub reports to the newest Lead id it was told, else the `Lead:` line of its pr
    - Linux: `x-terminal-emulator -e claude "Đọc <path> và làm tiếp"` (from `<cwd>`), else `gnome-terminal --working-directory=<cwd> -- claude "Đọc <path> và làm tiếp"`.
    The prompt must not contain `"` or `%`.
 3. Tell the user in one line that the new session is open; then stop working here. If spawning failed (no terminal, error), give the user the exact command, or the sentence `Đọc <path> và làm tiếp` to paste into a new session.
+4. New session, on the user's first real prompt (not the seed prompt `Đọc <path> và làm tiếp` or a system notice), if the handoff has an `Old process:` line: run `node ~/.claude/swarm/app/old-session.js close <pid> <start>` with its values. It closes the old `claude` process only if pid, start time and a `claude` command line all still match (never another process, never the terminal window); otherwise it prints why and does nothing: tell the user that in one line. The old conversation stays reopenable with `claude --resume`.

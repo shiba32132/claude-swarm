@@ -7,6 +7,7 @@ const http = require('http');
 const https = require('https');
 const tls = require('tls');
 const crypto = require('crypto');
+const { execFileSync } = require('child_process');
 const core = require('./queue-core');
 
 const HOME = process.env.SWARM_HOME || path.join(os.homedir(), '.claude', 'swarm');
@@ -176,6 +177,61 @@ function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 }
 const memoAlive = () => { const m = new Map(); return (pid) => { if (!m.has(pid)) m.set(pid, pidAlive(pid)); return m.get(pid); }; };
+
+// The Claude Code process that runs a hook or a Bash tool command. Claude Code starts those via a shell, and the
+// shell does not exec the command, so process.ppid is that short-lived shell: walk up to the first non-shell.
+const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'mksh', 'ash', 'busybox', 'fish', 'env']);
+function parentOf(pid) {
+  if (process.platform === 'linux') {
+    const st = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const close = st.lastIndexOf(')'); // comm may contain spaces/parens
+    return { ppid: Number(st.slice(close + 2).split(' ')[1]), comm: st.slice(st.indexOf('(') + 1, close) };
+  }
+  const [ppid, ...comm] = execFileSync('ps', ['-o', 'ppid=,comm=', '-p', String(pid)], { encoding: 'utf8' }).trim().split(/\s+/);
+  return { ppid: Number(ppid), comm: comm.join(' ') };
+}
+// One PowerShell call by absolute path (a bare `powershell.exe` only if that path is missing). The script goes in
+// base64 (UTF-16LE, as -EncodedCommand wants), so no cmd/PowerShell quoting applies. Throws on failure.
+function runPowerShell(script, run = execFileSync) {
+  const args = ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')];
+  const opts = { encoding: 'utf8', windowsHide: true, timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] };
+  const exe = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  try { return String(run(exe, args, opts)); } catch (e) { if (e && e.code === 'ENOENT') return String(run('powershell.exe', args, opts)); throw e; }
+}
+// Windows has no ps: one PowerShell call walks Win32_Process up from `start` past the shells Claude Code may run
+// hooks through, to Claude Code itself. Anything else on the way (a shim, a launcher) may exit early, and a cached
+// dead pid would free slots of live agents: unknown instead.
+const WIN_SHELLS = ['cmd.exe', 'bash.exe', 'sh.exe', 'powershell.exe', 'pwsh.exe'];
+const WIN_CLAUDE = ['claude.exe', 'node.exe', 'bun.exe'];
+const psList = (a) => `@(${a.map((n) => `'${n}'`).join(', ')})`;
+const winScript = (start) => `$p = ${Number(start) || 0}; $shells = ${psList(WIN_SHELLS)}; $claude = ${psList(WIN_CLAUDE)}
+for ($i = 0; $i -lt 8 -and $p -gt 0; $i++) {
+  $w = Get-CimInstance Win32_Process -Filter "ProcessId = $p"
+  if (-not $w) { break }
+  $n = $w.Name.ToLower()
+  if ($claude -contains $n) { $p; break }
+  if ($shells -notcontains $n) { break }
+  $p = $w.ParentProcessId
+}`;
+function winClaudePid(start, run) {
+  try {
+    const pid = Number(runPowerShell(winScript(start), run).trim());
+    return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+  } catch { return undefined; } // no PowerShell, timeout, access denied
+}
+// undefined when unknown (walk failed, no non-shell ancestor): readers treat unknown as alive (the slot stays held).
+function findClaudePid(parent = parentOf, platform = process.platform, start = process.ppid, run = execFileSync) {
+  if (platform === 'win32') return winClaudePid(start, run);
+  try {
+    let pid = start;
+    for (let i = 0; i < 8 && pid > 1; i++) {
+      const { ppid, comm } = parent(pid);
+      if (!SHELLS.has(path.basename(comm).replace(/^-/, ''))) return pid;
+      pid = ppid;
+    }
+  } catch { /* unknown */ }
+  return undefined;
+}
 
 // Seconds of transcript silence after which the board marks a running agent stuck (display only).
 const stuckMs = () => { const s = Number(process.env.SWARM_STUCK_S); return (s > 0 ? s : 2700) * 1000; };
@@ -443,5 +499,5 @@ function buildState(events = allEvents(Date.now(), STATE_TAIL_BYTES), now = Date
 }
 
 module.exports = { HOME, EVENTS, ROTATED_EVENTS, ROTATE_BYTES, STATE_TAIL_BYTES, rotateEvents, needsRotation, REMOTE_EVENTS, STATE_DIR, append, outbox, readEvents, allEvents, mergeEvents, parseEvents, usageFromTranscript, buildState, readJson,
-  roster, baseType, capacityOf, queueState, maxWaitMs, pidAlive, RESERVE_MS, QUEUE_TAIL_BYTES, DEFAULT_ROSTER,
+  roster, baseType, capacityOf, queueState, maxWaitMs, pidAlive, parentOf, findClaudePid, runPowerShell, RESERVE_MS, QUEUE_TAIL_BYTES, DEFAULT_ROSTER,
   remoteConfig, hostId, remoteRequest, proxyFor };

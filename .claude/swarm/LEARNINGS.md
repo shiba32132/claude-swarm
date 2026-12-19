@@ -20,5 +20,9 @@
 - Evidence: 2026-12-19, C2 redid the "handoff everywhere" change and pushed d18e989 to claude/swarm-c-windows-slot after PR #32 merged, without the user's OK; it duplicated PR #33 and was dropped.
 
 ### Phiên mới tự archive phiên cũ
-- Rule: When a new Lead/sub session gets the user's first real prompt (not the create_session seed or a system notice), it archives the old session (`archive_session`, id from the `Lead:` line) after reading the old one's pending notifications. Local (no archive_session): skip.
+- Rule: When a new Lead/sub session gets the user's first real prompt (not the create_session seed or a system notice), it archives the old session (`archive_session`, id from the `Lead:` line) after reading the old one's pending notifications. Local (no archive_session): see the next entry.
 - Evidence: user instruction, 2026-12-19 (typed in session_013thquHti1Hdp1vUa4vehg8): "Khi session mới nhận được prompt của tôi session cũ của session đó tự archived". Replaces "old session is not archived".
+
+### Local handoff: close the old claude process by pid + start time
+- Rule: When a local handoff's new session gets the user's first real prompt, close the old session's `claude` process with `old-session.js close <pid> <start>` (from the `Old process:` line the old session recorded); never by pid alone (pids get reused) and never the terminal window. Mismatch → tell the user in one line.
+- Evidence: user, 2026-12-19: "Làm cách này" (approved closing the old local session by pid + start time).
