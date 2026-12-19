@@ -55,6 +55,21 @@ test('lock: a live, fresh lock is respected; the hook gives up (NO_LOCK) at the 
   } finally { delete process.env.SWARM_LOCK_WAIT_MS; clean(); }
 });
 
+test('lock: a stale lock whose steal keeps losing the race still ends at the deadline (no spin)', () => {
+  clean();
+  makeLock({ token: 'dead', pid: deadPid() }); // stale: owner is dead
+  process.env.SWARM_LOCK_WAIT_MS = '200';
+  const realRename = fs.renameSync;
+  fs.renameSync = (a, b) => { if (String(a) === LOCK) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); return realRename(a, b); };
+  try {
+    const t0 = Date.now();
+    let ran = false;
+    assert.equal(hook.withLock(() => { ran = true; }), NO_LOCK);
+    assert.equal(ran, false);
+    assert.ok(Date.now() - t0 < 3000, 'returned promptly instead of spinning');
+  } finally { fs.renameSync = realRename; delete process.env.SWARM_LOCK_WAIT_MS; clean(); }
+});
+
 test('lock steal race: a lock replaced after it was judged stale is put back, not deleted', () => {
   clean();
   makeLock({ token: 'stale', pid: deadPid() });

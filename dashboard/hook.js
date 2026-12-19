@@ -107,17 +107,18 @@ function withLock(fn) {
   const token = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}`;
   const deadline = Date.now() + lockWaitMs();
   try { fs.mkdirSync(lib.HOME, { recursive: true }); } catch { return NO_LOCK; }
-  for (;;) {
+  for (let tries = 0; ; tries++) {
+    // The deadline is checked on every retry, including steal/race/vanished paths, so the loop always ends.
+    if (tries > 0 && Date.now() >= deadline) return NO_LOCK;
     try { fs.mkdirSync(LOCK); } catch (e) {
       if (e.code !== 'EEXIST') return NO_LOCK;
       let ident = null;
-      try { ident = lockIdentity(); } catch { /* vanished: retry now */ continue; }
+      try { ident = lockIdentity(); } catch { /* vanished: retry (deadline still applies) */ continue; }
       if (isStale(ident)) {
         const r = stealLock(ident, token);
         if (r === 'live') return NO_LOCK;
         continue;
       }
-      if (Date.now() >= deadline) return NO_LOCK;
       sleep(20);
       continue;
     }
