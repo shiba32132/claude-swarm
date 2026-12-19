@@ -10,3 +10,7 @@
 - Rule: When a session is long or a handoff is needed, Lead writes the handoff itself (skill `handoff`, files in `thoughts/shared/plans/`) and creates the new session (`create_session`) without asking first. Still: never commit or push to the base branch, never deploy; push only to the session's outcome branch.
 - Evidence: user instruction, 2026-12-19: "Các phiên session về sau rule handoff sẽ là tự viết handoff và đẩy session mới khi cần thiết". Earlier rule (lead.md, hook text) said to only offer and wait for a yes.
 - Scope: swarm Lead sessions, every environment (user, 2026-12-19: "Tự handoff và tạo new session ở mọi environment"). Local: new session opens in a new terminal in the same cwd (skill `handoff`, Auto move); lead.md, CLAUDE.md and the lead-reminder hook follow this rule.
+
+### Hook text older than the rule
+- Rule: When the lead-reminder hook says "offer a handoff and wait" but LEARNINGS/lead.md say Lead hands off itself, follow LEARNINGS: the installed hook can be an older version than the repo.
+- Evidence: 2026-12-19, Lead kept offering a handoff from the old hook text after the user had already said to do it ("bảo rồi mà").
