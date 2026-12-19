@@ -9,7 +9,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawn, execFileSync } = require('child_process');
+const { spawn } = require('child_process');
 const lib = require('./lib');
 const core = require('./queue-core');
 
@@ -26,58 +26,6 @@ function startDetached(file) {
   } catch { /* ignore */ }
 }
 
-// The Claude Code process that runs this hook. Claude Code starts hooks via `/bin/sh -c "<command>"`, and sh
-// does not exec the command, so process.ppid is that short-lived shell: walk up to the first non-shell.
-const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'mksh', 'ash', 'busybox', 'fish', 'env']);
-function parentOf(pid) {
-  if (process.platform === 'linux') {
-    const st = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
-    const close = st.lastIndexOf(')'); // comm may contain spaces/parens
-    return { ppid: Number(st.slice(close + 2).split(' ')[1]), comm: st.slice(st.indexOf('(') + 1, close) };
-  }
-  const [ppid, ...comm] = execFileSync('ps', ['-o', 'ppid=,comm=', '-p', String(pid)], { encoding: 'utf8' }).trim().split(/\s+/);
-  return { ppid: Number(ppid), comm: comm.join(' ') };
-}
-// Windows has no ps: one PowerShell call walks Win32_Process up from `start` past the shells Claude Code may run
-// hooks through, to Claude Code itself. Anything else on the way (a shim, a launcher) may exit early, and a cached
-// dead pid would free slots of live agents: unknown instead. The script goes in base64 (UTF-16LE, as
-// -EncodedCommand wants), so no cmd/PowerShell quoting applies.
-const WIN_SHELLS = ['cmd.exe', 'bash.exe', 'sh.exe', 'powershell.exe', 'pwsh.exe'];
-const WIN_CLAUDE = ['claude.exe', 'node.exe', 'bun.exe'];
-const psList = (a) => `@(${a.map((n) => `'${n}'`).join(', ')})`;
-const winScript = (start) => `$p = ${Number(start) || 0}; $shells = ${psList(WIN_SHELLS)}; $claude = ${psList(WIN_CLAUDE)}
-for ($i = 0; $i -lt 8 -and $p -gt 0; $i++) {
-  $w = Get-CimInstance Win32_Process -Filter "ProcessId = $p"
-  if (-not $w) { break }
-  $n = $w.Name.ToLower()
-  if ($claude -contains $n) { $p; break }
-  if ($shells -notcontains $n) { break }
-  $p = $w.ParentProcessId
-}`;
-function winClaudePid(start, run) {
-  try {
-    const args = ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(winScript(start), 'utf16le').toString('base64')];
-    const opts = { encoding: 'utf8', windowsHide: true, timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] };
-    const exe = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    let out;
-    try { out = run(exe, args, opts); } catch (e) { if (e && e.code === 'ENOENT') out = run('powershell.exe', args, opts); else throw e; }
-    const pid = Number(String(out).trim());
-    return Number.isInteger(pid) && pid > 0 ? pid : undefined;
-  } catch { return undefined; } // no PowerShell, timeout, access denied
-}
-// undefined when unknown (walk failed, no non-shell ancestor): readers treat unknown as alive (the slot stays held).
-function findClaudePid(parent = parentOf, platform = process.platform, start = process.ppid, run = execFileSync) {
-  if (platform === 'win32') return winClaudePid(start, run);
-  try {
-    let pid = start;
-    for (let i = 0; i < 8 && pid > 1; i++) {
-      const { ppid, comm } = parent(pid);
-      if (!SHELLS.has(path.basename(comm).replace(/^-/, ''))) return pid;
-      pid = ppid;
-    }
-  } catch { /* unknown */ }
-  return undefined;
-}
 // The subagent's own transcript: how long it has been silent is shown when a call is denied (holdersNote). SubagentStart has no
 // agent_transcript_path today: Claude Code writes it at <session transcript minus .jsonl>/subagents/agent-<id>.jsonl.
 // `p` is path.win32 in tests (a Windows path on any host).
@@ -92,7 +40,7 @@ function agentTranscript(h, p = path) {
 // FAILED_CPID_MS, so a slow or blocked PowerShell does not cost its timeout on every hook.
 const FAILED_CPID_MS = 10 * 60e3;
 const cpidFile = (sid) => path.join(lib.STATE_DIR, `${String(sid).replace(/[^\w.-]/g, '_')}.cpid`);
-function cachedClaudePid(sid, find = findClaudePid) {
+function cachedClaudePid(sid, find = lib.findClaudePid) {
   const f = cpidFile(sid);
   try {
     const pid = Number(fs.readFileSync(f, 'utf8'));
@@ -105,7 +53,7 @@ function cachedClaudePid(sid, find = findClaudePid) {
 }
 let cpidMemo = null;
 const claudePid = (sid) => (cpidMemo === null
-  ? (cpidMemo = process.platform === 'win32' ? cachedClaudePid(sid) : findClaudePid()) : cpidMemo);
+  ? (cpidMemo = process.platform === 'win32' ? cachedClaudePid(sid) : lib.findClaudePid()) : cpidMemo);
 
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const LOCK = path.join(lib.HOME, 'lock');
@@ -394,5 +342,5 @@ if (require.main === module) {
     process.exit(0);
   });
 } else {
-  module.exports = { findClaudePid, cachedClaudePid, cpidFile, agentTranscript, withLock, lockIdentity, stealLock, NO_LOCK, LOCK }; // for tests
+  module.exports = { findClaudePid: lib.findClaudePid, cachedClaudePid, cpidFile, agentTranscript, withLock, lockIdentity, stealLock, NO_LOCK, LOCK }; // for tests
 }

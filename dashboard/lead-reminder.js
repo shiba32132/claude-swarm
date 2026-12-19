@@ -65,9 +65,7 @@ process.stdin.on('end', () => {
         const maxN = Number(process.env.SWARM_HANDOFF_PROMPTS) || 40;
         if ((kb >= maxKb || st.n >= maxN) && !(st.lastSuggest && st.n - st.lastSuggest < 15)) {
           const long = `This session is long (~${kb} KB transcript, ${st.n} prompts). At a natural break (after finishing the current request, never mid-task), `;
-          text += process.env.CLAUDE_CODE_REMOTE === 'true'
-            ? ` ${long}hand off and move to a new session yourself, following skill \`handoff\` (section Cloud); if its safety conditions fail, ask the user in one line instead.`
-            : ` ${long}offer the user in one short line to write a handoff (skill \`handoff\`, into thoughts/shared/plans/) and continue in a new session; don't do it unless they agree.`;
+          text += ` ${long}hand off and start the new session yourself, following skill \`handoff\` (section Auto move); if its safety conditions fail, ask the user in one line instead.`;
           st.lastSuggest = st.n;
         }
       }
