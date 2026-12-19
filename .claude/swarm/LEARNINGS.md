@@ -14,3 +14,7 @@
 ### Hook text older than the rule
 - Rule: When the lead-reminder hook says "offer a handoff and wait" but LEARNINGS/lead.md say Lead hands off itself, follow LEARNINGS: the installed hook can be an older version than the repo.
 - Evidence: 2026-12-19, Lead kept offering a handoff from the old hook text after the user had already said to do it ("bảo rồi mà").
+
+### Child session dừng khi việc của nó đã merge
+- Rule: When a child session's PR is merged, Lead messages it to stop at once ("việc xong, không push thêm"); a merged branch can still receive pushes that no PR picks up.
+- Evidence: 2026-12-19, C2 redid the "handoff everywhere" change and pushed d18e989 to claude/swarm-c-windows-slot after PR #32 merged, without the user's OK; it duplicated PR #33 and was dropped.
