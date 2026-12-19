@@ -26,3 +26,7 @@
 ### Local handoff: close the old claude process by pid + start time
 - Rule: When a local handoff's new session gets the user's first real prompt, close the old session's `claude` process with `old-session.js close <pid> <start>` (from the `Old process:` line the old session recorded); never by pid alone (pids get reused) and never the terminal window. Mismatch → tell the user in one line.
 - Evidence: user, 2026-12-19: "Làm cách này" (approved closing the old local session by pid + start time).
+
+### Windows hook commands: quote inside the path, never the whole path
+- Rule: When a hook command path has spaces on Windows, quote only the spaces inside it (`C:/Program" "Files/nodejs/node.exe D:/my" "home/.../hook.js`), never the whole path: raw `cmd /c` strips the first and last quote of a line that starts with one.
+- Evidence: 2026-12-19, CI job windows-install (node in C:\Program Files + profile with a space): raw `cmd /c` failed with whole-path quotes; with inner quotes 33/33 hook runs pass via raw cmd /c, cmd /s /c and Git Bash.
