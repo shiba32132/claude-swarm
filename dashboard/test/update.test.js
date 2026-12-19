@@ -55,7 +55,7 @@ function machine() {
 test('install.js records its checkout and flags (not for --project)', () => {
   const m = machine();
   const src = JSON.parse(fs.readFileSync(path.join(m.swarm, 'source.json'), 'utf8'));
-  assert.equal(src.dir, m.source);
+  assert.equal(src.dir, fs.realpathSync(m.source)); // install.js's __dirname is the real path (macOS: /private/var)
   assert.deepEqual(src.flags, ['--no-lead-reminder']);
   assert.deepEqual(src.env, { SWARM_SKIP_PLUGIN: '1' });
 
