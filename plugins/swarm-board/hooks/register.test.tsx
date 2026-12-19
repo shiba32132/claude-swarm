@@ -30,7 +30,10 @@ test('agents and tasks come from the event log, on terminal and desktop', async 
   on('clock.now', () => ({ value: NOW }))
   on('clock.every', () => ({ value: undefined }))
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
-  on('fs.stat', () => ({ value: { size: LOG.length, mtimeMs: 1, kind: 'file', isLink: false } }))
+  on('fs.stat', (_, e: any) => {
+    if (e.path.endsWith('events.1.jsonl')) throw new Error('ENOENT')
+    return { value: { size: LOG.length, mtimeMs: 1, kind: 'file', isLink: false } }
+  })
   on('fs.read', () => ({ value: LOG }))
 
   await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
@@ -50,8 +53,12 @@ test('agents and tasks come from the event log, on terminal and desktop', async 
   }
 })
 
-const engine = (on: any, log = LOG, remote = { text: '', mtimeMs: 0 }) => {
-  const file = (p: string) => (p.endsWith('remote-events.jsonl') ? remote : { text: log, mtimeMs: 1 })
+// rotated: the text of events.1.jsonl (none when undefined), as the hook leaves it past 32 MB
+const engine = (on: any, log = LOG, remote = { text: '', mtimeMs: 0 }, rotated?: string) => {
+  const file = (p: string) => {
+    if (p.endsWith('events.1.jsonl')) { if (rotated === undefined) throw new Error('ENOENT'); return { text: rotated, mtimeMs: 1 } }
+    return p.endsWith('remote-events.jsonl') ? remote : { text: log, mtimeMs: 1 }
+  }
   on('command.register', () => ({ value: { command: 'swarm-board' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
@@ -236,6 +243,16 @@ test('other machines: a stale copy (sync stopped) is ignored', async ($, on) => 
   await ui.unmount()
 })
 
+test('a rotated log (events.1.jsonl): a short current log continues in it, the replay sees both parts', async ($, on) => {
+  const lines = LOG.split('\n').filter(Boolean)
+  engine(on, lines.slice(4).join('\n') + '\n', undefined, lines.slice(0, 4).join('\n') + '\n')
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(pane('desktop'))
+  expect((await ui.find({ type: 'Text', text: /today/ }))?.text).toContain('today 4 tasks')
+  expect((await ui.find({ type: 'Text', text: /Second slice/ }))?.text).toBe('Second slice') // current part, paired with its dispatch
+  await ui.unmount()
+})
+
 test('build(): a dispatch the permission check denied is never paired with a later agent_start', async () => {
   const { tasks } = build([
     { ts: 1, ev: 'dispatch', sid: 's1', tuid: 'td', type: 'coder', desc: 'denied call' },
@@ -302,7 +319,7 @@ const quiet = (on: any, log: boolean, cloud = false) => {
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
   on('env.get', (_: unknown, e: any) => ({ value: e.name === 'HOME' ? '/home/me' : cloud && e.name === 'CLAUDE_CODE_REMOTE' ? 'true' : undefined }))
   on('fs.stat', (_: unknown, e: any) => {
-    if (!log || e.path.endsWith('remote-events.jsonl')) throw new Error('ENOENT')
+    if (!log || e.path.endsWith('remote-events.jsonl') || e.path.endsWith('events.1.jsonl')) throw new Error('ENOENT')
     return { value: { size: LOG.length, mtimeMs: 1, kind: 'file', isLink: false } }
   })
   on('fs.read', () => ({ value: LOG }))
