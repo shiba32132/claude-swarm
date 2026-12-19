@@ -226,3 +226,33 @@ test('buildState: the Lead row shows the model of the given session only (none w
   assert.equal(lead({ sid: 'mine' }).model, 'claude-opus-5-5');
   assert.equal(lead({}).model, null);
 });
+
+test('rotateEvents: only past the limit; readEvents continues into the rotated log, newest bytes first', () => {
+  const line = (ts) => JSON.stringify({ ts, ev: 'lead_start', sid: 'r' }) + '\n';
+  fs.rmSync(lib.ROTATED_EVENTS, { force: true });
+  fs.writeFileSync(lib.EVENTS, line(1) + line(2) + line(3));
+  assert.equal(lib.rotateEvents(1e6), false);
+  assert.equal(lib.rotateEvents(10), true);
+  assert.ok(!fs.existsSync(lib.EVENTS));
+  assert.equal(lib.rotateEvents(10), false); // nothing to rotate: the rotated log stays
+  lib.append({ ev: 'lead_stop', sid: 'r', ts: 4 }, false);
+  assert.deepEqual(lib.readEvents().map((e) => e.ts), [1, 2, 3, 4]);
+  // a tail of the current log plus about one more line of the rotated one (its cut first line dropped)
+  const cur = fs.statSync(lib.EVENTS).size;
+  assert.deepEqual(lib.readEvents(cur + line(3).length + 2).map((e) => e.ts), [3, 4]);
+  assert.deepEqual(lib.readEvents(cur).map((e) => e.ts), [4]);
+  // another file never reads the rotated log
+  assert.deepEqual(lib.readEvents(Infinity, lib.REMOTE_EVENTS), []);
+  fs.rmSync(lib.EVENTS); fs.rmSync(lib.ROTATED_EVENTS);
+});
+
+test('buildState: a second dispatch of an already-dispatched queued call drops no other task', () => {
+  const ev = [
+    { ts: 1, ev: 'lead_start', sid: 's' },
+    { ts: 2, ev: 'queued', sid: 's', type: 'coder', tuid: 'w' },
+    { ts: 3, ev: 'dispatch', sid: 's', type: 'coder', tuid: 'w', desc: 'job' },
+    { ts: 4, ev: 'dispatch', sid: 's', type: 'coder', tuid: 'w', desc: 'job' },
+  ];
+  const s = lib.buildState(ev, 10, R, { alive: () => true, maxWaitMs: 1000 });
+  assert.deepEqual(s.tasks.map((t) => t.id), ['s:1']);
+});
