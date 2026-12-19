@@ -104,18 +104,17 @@ test('long session: suggests a handoff once per 15 prompts; off when small, disa
   assert.ok(!has(run(P(small), env2)));
 });
 
-test('long session: cloud (CLAUDE_CODE_REMOTE=true) says to hand off itself, local only offers', () => {
+test('long session: local and cloud both say to hand off itself, never only offer', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-rem-'));
   const big = path.join(home, 'big.jsonl');
   fs.writeFileSync(big, 'x'.repeat(2048));
   const P = JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 'c', prompt: 'x', transcript_path: big });
   const mk = () => ({ SWARM_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-rem-')), SWARM_HANDOFF_KB: '1' });
-  const cloud = context(run(P, { ...mk(), CLAUDE_CODE_REMOTE: 'true' }));
-  assert.match(cloud, /hand off and move to a new session yourself/);
-  assert.doesNotMatch(cloud, /offer the user/);
-  const local = context(run(P, { ...mk(), CLAUDE_CODE_REMOTE: 'false' }));
-  assert.match(local, /offer the user/);
-  assert.doesNotMatch(local, /move to a new session yourself/);
+  for (const remote of ['true', 'false']) {
+    const c = context(run(P, { ...mk(), CLAUDE_CODE_REMOTE: remote }));
+    assert.match(c, /hand off and move to a new session yourself/);
+    assert.doesNotMatch(c, /offer the user/);
+  }
 });
 
 function install(home, ...args) {

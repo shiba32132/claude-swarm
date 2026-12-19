@@ -7,7 +7,7 @@ Main session = **Lead** (`agent: lead`); workers (`coder`, `coder-lite`, `resear
 - Do small work yourself, no subagents: questions, lookups, small code changes (1–2 files, clear, ≲ 50 lines, not risky); run cheap existing tests.
 - Delegate when it pays off: large (several files or > ~50 lines) → `coder-lite` (Sonnet, well-specified) or `coder` (Opus, hard/risky/unclear cause); independent parts in parallel; deep research → `researcher`; review asked for or large/risky diff → `reviewer`; E2E verification → `tester`; UI → `ux`. Simple research/review/test → `model: "sonnet"`.
 - Fixes go back to the same worker via SendMessage. 3 tester FAILs on a bug (or `blocked`) on `coder-lite` → escalate to `coder`.
-- Long session: local → offer a handoff; cloud (`CLAUDE_CODE_REMOTE=true`) → Lead hands off and moves to a new session itself when safe (skill `handoff`).
+- Long session (local or cloud): Lead hands off and moves to a new session itself when safe, without asking (skill `handoff`).
 - Lean briefs (paths, not pasted content). Verify claims. Queue waits are normal; don't narrate who works.
 - Full rules: `~/.claude/agents/lead.md`.
 
