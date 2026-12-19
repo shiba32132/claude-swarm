@@ -79,7 +79,7 @@ Mỗi worker khởi động "lạnh" và phải đọc lại file, nên số l�
 
 - **Model theo độ khó**: Researcher/Reviewer/Tester/UX chạy Sonnet (`model: "sonnet"`) cho việc đơn giản (review diff nhỏ,
   chạy bộ test có sẵn, tra cứu nhanh), Opus cho việc khó. Coder 1 vẫn là Opus, Coder 2/3 vẫn là Sonnet.
-- **Gợi ý handoff khi session dài**: hook nhắc Lead đề nghị viết handoff (skill `handoff`) rồi tiếp tục ở session mới khi transcript ≥ `SWARM_HANDOFF_KB` (mặc định 600 KB, khoảng 100K token ngữ cảnh) hoặc ≥ `SWARM_HANDOFF_PROMPTS` (mặc định 40) prompt; tối đa 1 lần/15 prompt, tắt bằng `SWARM_HANDOFF=0`.
+- **Gợi ý handoff khi session dài**: hook nhắc Lead viết handoff (skill `handoff`) rồi tiếp tục ở session mới khi transcript ≥ `SWARM_HANDOFF_KB` (mặc định 600 KB, khoảng 100K token ngữ cảnh) hoặc ≥ `SWARM_HANDOFF_PROMPTS` (mặc định 40) prompt; tối đa 1 lần/15 prompt, tắt bằng `SWARM_HANDOFF=0`. Local: chỉ đề nghị. Cloud (`CLAUDE_CODE_REMOTE=true`): Lead tự handoff và mở phiên mới bằng `create_session` ở điểm dừng an toàn (không worker đang chạy, không câu hỏi chờ, không có việc chưa push nếu chưa được phép); phiên cũ để nguyên và chuyển tiếp tin, phiên sub tự báo về Lead mới.
 - **Ít lần gọi agent hơn**: `reviewer` chỉ khi bạn yêu cầu hoặc diff lớn/rủi ro (hai `reviewer` cho diff lớn), `tester`
   chỉ khi cần kiểm chứng end-to-end mà Lead không tự kiểm tra nhanh được.
 - **Dùng lại ngữ cảnh**: vòng sửa lỗi gửi lại cho đúng worker cũ bằng SendMessage; chỉ gọi worker mới khi leo thang
@@ -113,6 +113,8 @@ không bao giờ phải xếp hàng. Công suất lấy từ roster (`slots` × 
 - `SWARM_QUEUE_MAX_WAIT_S` (mặc định 1800): chờ quá thời gian này thì task bị từ chối, kèm lý do. Hook PreToolUse
   có timeout 1900 giây nên giá trị bị chặn ở tối đa 1850 giây.
 - `SWARM_QUEUE_POLL_MS` (mặc định 2000): bao lâu kiểm tra lại một lần.
+- `SWARM_STUCK_S` (mặc định 2700): agent đang chạy có transcript im lặng quá thời gian này bị đánh dấu `stuck` trên
+  dashboard và pane. Chỉ để hiển thị: agent vẫn giữ chỗ; dừng nó bằng `TaskStop <agentId>` thì chỗ mới được trả.
 - Chỗ được cấp giữ tối đa 60 giây chờ agent khởi động. Nếu lời gọi Agent bị bước kiểm tra quyền từ chối sau khi đã được
   cấp chỗ, hook `PermissionDenied` ghi `denied` và trả chỗ ngay, task đó không hiện trên bảng.
 - Phiên được resume (`--resume`/`--continue`) là tiến trình mới: agent của tiến trình cũ được tính là đã dừng, không giữ chỗ.

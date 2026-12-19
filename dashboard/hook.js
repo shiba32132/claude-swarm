@@ -38,9 +38,36 @@ function parentOf(pid) {
   const [ppid, ...comm] = execFileSync('ps', ['-o', 'ppid=,comm=', '-p', String(pid)], { encoding: 'utf8' }).trim().split(/\s+/);
   return { ppid: Number(ppid), comm: comm.join(' ') };
 }
-// undefined when unknown (Windows, walk failed, no non-shell ancestor): readers treat unknown as alive.
-function findClaudePid(parent = parentOf, platform = process.platform, start = process.ppid) {
-  if (platform === 'win32') return undefined;
+// Windows has no ps: one PowerShell call walks Win32_Process up from `start` past the shells Claude Code may run
+// hooks through, to Claude Code itself. Anything else on the way (a shim, a launcher) may exit early, and a cached
+// dead pid would free slots of live agents: unknown instead. The script goes in base64 (UTF-16LE, as
+// -EncodedCommand wants), so no cmd/PowerShell quoting applies.
+const WIN_SHELLS = ['cmd.exe', 'bash.exe', 'sh.exe', 'powershell.exe', 'pwsh.exe'];
+const WIN_CLAUDE = ['claude.exe', 'node.exe', 'bun.exe'];
+const psList = (a) => `@(${a.map((n) => `'${n}'`).join(', ')})`;
+const winScript = (start) => `$p = ${Number(start) || 0}; $shells = ${psList(WIN_SHELLS)}; $claude = ${psList(WIN_CLAUDE)}
+for ($i = 0; $i -lt 8 -and $p -gt 0; $i++) {
+  $w = Get-CimInstance Win32_Process -Filter "ProcessId = $p"
+  if (-not $w) { break }
+  $n = $w.Name.ToLower()
+  if ($claude -contains $n) { $p; break }
+  if ($shells -notcontains $n) { break }
+  $p = $w.ParentProcessId
+}`;
+function winClaudePid(start, run) {
+  try {
+    const args = ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(winScript(start), 'utf16le').toString('base64')];
+    const opts = { encoding: 'utf8', windowsHide: true, timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] };
+    const exe = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    let out;
+    try { out = run(exe, args, opts); } catch (e) { if (e && e.code === 'ENOENT') out = run('powershell.exe', args, opts); else throw e; }
+    const pid = Number(String(out).trim());
+    return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+  } catch { return undefined; } // no PowerShell, timeout, access denied
+}
+// undefined when unknown (walk failed, no non-shell ancestor): readers treat unknown as alive (the slot stays held).
+function findClaudePid(parent = parentOf, platform = process.platform, start = process.ppid, run = execFileSync) {
+  if (platform === 'win32') return winClaudePid(start, run);
   try {
     let pid = start;
     for (let i = 0; i < 8 && pid > 1; i++) {
@@ -51,8 +78,34 @@ function findClaudePid(parent = parentOf, platform = process.platform, start = p
   } catch { /* unknown */ }
   return undefined;
 }
+// The subagent's own transcript: how long it has been silent is shown when a call is denied (holdersNote). SubagentStart has no
+// agent_transcript_path today: Claude Code writes it at <session transcript minus .jsonl>/subagents/agent-<id>.jsonl.
+// `p` is path.win32 in tests (a Windows path on any host).
+function agentTranscript(h, p = path) {
+  if (typeof h.agent_transcript_path === 'string' && h.agent_transcript_path) return h.agent_transcript_path;
+  const t = h.transcript_path;
+  if (typeof t !== 'string' || !t.endsWith('.jsonl') || typeof h.agent_id !== 'string' || !h.agent_id) return undefined;
+  return p.join(t.slice(0, -'.jsonl'.length), 'subagents', `agent-${h.agent_id}.jsonl`);
+}
+// Windows: the PowerShell walk takes about a second, so its result is kept per session and reused while that pid
+// lives; a dead one (session resumed in a new process) is looked up again. A failed lookup is kept as `0` for
+// FAILED_CPID_MS, so a slow or blocked PowerShell does not cost its timeout on every hook.
+const FAILED_CPID_MS = 10 * 60e3;
+const cpidFile = (sid) => path.join(lib.STATE_DIR, `${String(sid).replace(/[^\w.-]/g, '_')}.cpid`);
+function cachedClaudePid(sid, find = findClaudePid) {
+  const f = cpidFile(sid);
+  try {
+    const pid = Number(fs.readFileSync(f, 'utf8'));
+    if (pid > 0 && lib.pidAlive(pid)) return pid;
+    if (pid === 0 && Date.now() - fs.statSync(f).mtimeMs < FAILED_CPID_MS) return undefined;
+  } catch { /* none yet */ }
+  const pid = find();
+  try { fs.mkdirSync(lib.STATE_DIR, { recursive: true }); fs.writeFileSync(f, String(pid || 0)); } catch { /* look up next time */ }
+  return pid;
+}
 let cpidMemo = null;
-const claudePid = () => (cpidMemo === null ? (cpidMemo = findClaudePid()) : cpidMemo);
+const claudePid = (sid) => (cpidMemo === null
+  ? (cpidMemo = process.platform === 'win32' ? cachedClaudePid(sid) : findClaudePid()) : cpidMemo);
 
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const LOCK = path.join(lib.HOME, 'lock');
@@ -131,6 +184,22 @@ function withLock(fn) {
   try { return fn(); } finally { releaseLock(token); }
 }
 
+// Appended to a deny: who holds the role's slots (this machine's log) and how long each agent's transcript has
+// been silent. A live agent never loses its slot on its own, so a stuck one has to be stopped by hand.
+function holdersNote(ev, events, now = Date.now()) {
+  try {
+    const list = lib.queueState(ev.type, events, now).running;
+    if (!list.length) return '';
+    return ' Running: ' + list.slice(0, 5).map((a) => {
+      let last = a.ts;
+      try { if (a.tp) last = Math.max(last, fs.statSync(a.tp).mtimeMs); } catch { /* no transcript yet */ }
+      const who = `${a.aid} (silent ${Math.round((now - last) / 60e3)} min)`;
+      return a.sid === ev.sid ? `${who}: if it is stuck, stop it with TaskStop ${a.aid}, then retry`
+        : `${who}: running in another session; ask the user to stop it`;
+    }).join('; ') + '.';
+  } catch { return ''; }
+}
+
 // Grant a slot (write `dispatch`) or wait in the queue. Returns a deny message on timeout, else null.
 // `from`: {t0, queuedTs} of a call that already waited in the shared queue (its time counts toward the max wait).
 function admit(ev, from = {}) {
@@ -151,7 +220,7 @@ function admit(ev, from = {}) {
       if (!queuedTs) { queuedTs = now; lib.append({ ts: now, ev: 'queued', ...light, busy: r.busy, cap, pid: process.pid }); }
       if (r.action === 'deny') {
         lib.append({ ev: 'queue_timeout', sid: ev.sid, tuid: ev.tuid, type: ev.type, waitedMs: now - queuedTs });
-        return core.denyMessage(cap, ev.type, now - queuedTs);
+        return core.denyMessage(cap, ev.type, now - queuedTs) + holdersNote(ev, events, now);
       }
       return 'wait';
     });
@@ -191,7 +260,8 @@ async function flush(cfg) {
     fs.unlinkSync(mine);
   } catch { /* no spool */ }
   const host = lib.hostId();
-  const batch = [...spooled, ...lib.outbox.splice(0).map((e) => ({ ...e, host }))];
+  // tp (a local transcript path) only means something on this machine: keep it off the shared server
+  const batch = [...spooled, ...lib.outbox.splice(0).map(({ tp, ...e }) => ({ ...e, host }))];
   if (!batch.length) return true;
   const chunks = [];
   let cur = [], bytes = 0;
@@ -240,7 +310,7 @@ async function remoteAdmit(ev, cfg) {
     if (!queuedTs) { queuedTs = Date.now(); lib.append({ ts: queuedTs, ev: 'queued', ...light, busy: r.busy, cap, pid: process.pid }, false); }
     if (r.deny) {
       lib.append({ ev: 'queue_timeout', sid: ev.sid, tuid: ev.tuid, type: ev.type, waitedMs: r.waitedMs }, false);
-      return String(r.deny);
+      return String(r.deny) + holdersNote(ev, lib.readEvents(lib.QUEUE_TAIL_BYTES));
     }
     await new Promise((res) => setTimeout(res, poll));
   }
@@ -256,7 +326,10 @@ async function handle(h, remote = lib.remoteConfig()) {
       // past 32 MB (checked first, so a normal start never waits for the lock); readers continue into events.1.jsonl
       if (lib.needsRotation()) withLock(() => lib.rotateEvents());
       // A resumed session is a new process: agents of its previous process are gone (their stop never logged).
-      if (h.source === 'resume') lib.append({ ev: 'session_end', ...base, reason: 'resumed' });
+      if (h.source === 'resume') {
+        lib.append({ ev: 'session_end', ...base, reason: 'resumed' });
+        try { fs.rmSync(cpidFile(sid), { force: true }); } catch { /* a dead cached pid is looked up again anyway */ }
+      }
       break;
     case 'UserPromptSubmit': {
       // A subagent's hand-back arrives as a prompt too: not a new Lead turn (it would fake Lead tasks and
@@ -265,7 +338,7 @@ async function handle(h, remote = lib.remoteConfig()) {
       const ts = Date.now();
       fs.mkdirSync(lib.STATE_DIR, { recursive: true });
       fs.writeFileSync(stateFile(sid), JSON.stringify({ start: ts }));
-      lib.append({ ev: 'lead_start', ...base, cpid: claudePid(), type: h.agent_type || 'main', prompt: clip(h.prompt, 2000), user: user() });
+      lib.append({ ev: 'lead_start', ...base, cpid: claudePid(sid), type: h.agent_type || 'main', prompt: clip(h.prompt, 2000), user: user() });
       break;
     }
     case 'Stop': {
@@ -278,7 +351,7 @@ async function handle(h, remote = lib.remoteConfig()) {
     case 'PreToolUse': {
       const i = h.tool_input || {};
       if (h.tool_name !== 'Agent' && h.tool_name !== 'Task') break;
-      const call = { ...base, cpid: claudePid(), tuid: h.tool_use_id, type: i.subagent_type || 'general-purpose',
+      const call = { ...base, cpid: claudePid(sid), tuid: h.tool_use_id, type: i.subagent_type || 'general-purpose',
         desc: clip(i.description, 300), brief: clip(i.prompt, 4000), bg: !!i.run_in_background };
       const deny = remote ? await remoteAdmit(call, remote) : admit(call);
       if (deny) {
@@ -295,7 +368,7 @@ async function handle(h, remote = lib.remoteConfig()) {
       break;
     }
     case 'SubagentStart':
-      lib.append({ ev: 'agent_start', ...base, cpid: claudePid(), aid: h.agent_id, type: h.agent_type });
+      lib.append({ ev: 'agent_start', ...base, cpid: claudePid(sid), aid: h.agent_id, type: h.agent_type, tp: agentTranscript(h) });
       break;
     case 'SubagentStop': {
       const u = lib.usageFromTranscript(h.agent_transcript_path);
@@ -321,5 +394,5 @@ if (require.main === module) {
     process.exit(0);
   });
 } else {
-  module.exports = { findClaudePid, withLock, lockIdentity, stealLock, NO_LOCK, LOCK }; // for tests
+  module.exports = { findClaudePid, cachedClaudePid, cpidFile, agentTranscript, withLock, lockIdentity, stealLock, NO_LOCK, LOCK }; // for tests
 }

@@ -240,3 +240,20 @@ test('PermissionDenied on an Agent call logs `denied`, which frees the slot its 
   const lib = require(LIB);
   assert.equal(lib.queueState('coder', lib.parseEvents(fs.readFileSync(eventsFile(h), 'utf8'))).busy, 0);
 });
+
+// No cpid (Windows when the PowerShell walk fails): a silent agent still holds its slot; the deny names it.
+test('no cpid + old transcript: the slot stays held; the deny names the agent and how to stop it', async () => {
+  const h = home();
+  const tp = path.join(h, 'agent-x.jsonl');
+  fs.writeFileSync(tp, '{}\n');
+  const old = (Date.now() - 3600e3) / 1000;
+  fs.utimesSync(tp, old, old);
+  write(h, { ts: Date.now() - 3600e3, ev: 'agent_start', sid: 's1', aid: 'mine', type: 'coder', tp },
+    { ev: 'agent_start', sid: 'other', aid: 'theirs', type: 'coder' });
+  const r = await runHook(h, { tuid: 'tc', type: 'coder', env: { SWARM_QUEUE_MAX_WAIT_S: '1' } }).done;
+  const reason = JSON.parse(r.out).hookSpecificOutput.permissionDecisionReason;
+  assert.equal(events(h).filter((e) => e.ev === 'queued').length, 1);
+  assert.ok(!events(h).some((e) => e.ev === 'dispatch'));
+  assert.match(reason, /mine \(silent 60 min\): if it is stuck, stop it with TaskStop mine, then retry/);
+  assert.match(reason, /theirs \(silent 0 min\): running in another session; ask the user to stop it/);
+});

@@ -14,6 +14,7 @@ const HOOK = path.join(ROOT, 'dashboard', 'lead-reminder.js');
 function run(stdin, env = {}) {
   const env0 = { ...process.env, SWARM_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-rem-')) };
   delete env0.SWARM_LEAD_REMINDER;
+  delete env0.CLAUDE_CODE_REMOTE;
   return spawnSync(process.execPath, [HOOK], { input: stdin, env: { ...env0, ...env }, encoding: 'utf8' });
 }
 const prompt = JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's', prompt: 'fix the bug' });
@@ -101,6 +102,20 @@ test('long session: suggests a handoff once per 15 prompts; off when small, disa
   assert.ok(has(run(P(small), env2)));
   run(JSON.stringify({ hook_event_name: 'SessionStart', session_id: 'long', source: 'compact' }), env2);
   assert.ok(!has(run(P(small), env2)));
+});
+
+test('long session: cloud (CLAUDE_CODE_REMOTE=true) says to hand off itself, local only offers', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-rem-'));
+  const big = path.join(home, 'big.jsonl');
+  fs.writeFileSync(big, 'x'.repeat(2048));
+  const P = JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 'c', prompt: 'x', transcript_path: big });
+  const mk = () => ({ SWARM_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-rem-')), SWARM_HANDOFF_KB: '1' });
+  const cloud = context(run(P, { ...mk(), CLAUDE_CODE_REMOTE: 'true' }));
+  assert.match(cloud, /hand off and move to a new session yourself/);
+  assert.doesNotMatch(cloud, /offer the user/);
+  const local = context(run(P, { ...mk(), CLAUDE_CODE_REMOTE: 'false' }));
+  assert.match(local, /offer the user/);
+  assert.doesNotMatch(local, /move to a new session yourself/);
 });
 
 function install(home, ...args) {

@@ -13,7 +13,7 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/api/state') {
     let body;
-    try { body = JSON.stringify(lib.buildState()); } catch (e) { res.writeHead(500); return res.end(String(e)); }
+    try { body = JSON.stringify(lib.buildState(), (k, v) => (k === 'tp' ? undefined : v)) /* tp: a local path, never served */; } catch (e) { res.writeHead(500); return res.end(String(e)); }
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     return res.end(body);
   }
