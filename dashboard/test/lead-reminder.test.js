@@ -15,6 +15,7 @@ function run(stdin, env = {}) {
   const env0 = { ...process.env, SWARM_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-rem-')) };
   delete env0.SWARM_LEAD_REMINDER;
   delete env0.CLAUDE_CODE_REMOTE;
+  delete env0.SWARM_HANDOFF_TOKENS; delete env0.SWARM_CONTEXT_WINDOW; delete env0.ANTHROPIC_MODEL;
   return spawnSync(process.execPath, [HOOK], { input: stdin, env: { ...env0, ...env }, encoding: 'utf8' });
 }
 const prompt = JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's', prompt: 'fix the bug' });
@@ -122,6 +123,13 @@ test('long session: uses context tokens from the transcript, not its size, when 
   fs.writeFileSync(tp, reply(100000) + reply(900000, true));
   assert.ok(!has({}));
   assert.ok(has({ SWARM_HANDOFF_TOKENS: '50000' }));
+  // default limit is 75% of the window: 300k of 400k, 750k of 1M (SWARM_CONTEXT_WINDOW or a [1m] model)
+  fs.writeFileSync(tp, reply(320000));
+  assert.ok(has({}));
+  assert.ok(!has({ SWARM_CONTEXT_WINDOW: '1000000' }));
+  assert.ok(!has({ ANTHROPIC_MODEL: 'opus[1m]' }));
+  fs.writeFileSync(tp, reply(760000));
+  assert.ok(has({ SWARM_CONTEXT_WINDOW: '1000000' }));
 });
 
 test('long session: cloud and local both say to hand off and start the new session itself', () => {
