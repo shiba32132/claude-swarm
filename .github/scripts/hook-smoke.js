@@ -2,7 +2,8 @@
 // CI smoke test: run every hook command install.js wrote into <home>/.claude/settings.json the way a shell runs it,
 // with a sample event on stdin, and fail on a non-zero exit or any stderr. On Windows each command goes through
 // cmd.exe twice (as Node's shell option passes it, and raw `cmd /c <command>`, which strips the first and last quote
-// of a line with more than two) and through Git Bash when present. Usage: node .github/scripts/hook-smoke.js <home>
+// of a line with more than two) and through Git Bash when present. Prints each run's time, then the slowest runs.
+// Usage: node .github/scripts/hook-smoke.js <home>
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -37,6 +38,7 @@ const shells = process.platform === 'win32'
   : [['sh', (c) => ['/bin/sh', ['-c', c], {}]]];
 
 let runs = 0, failed = 0;
+const times = [];
 for (const [event, groups] of Object.entries(settings.hooks || {})) {
   for (const g of groups) {
     for (const h of g.hooks || []) {
@@ -44,16 +46,23 @@ for (const [event, groups] of Object.entries(settings.hooks || {})) {
         const [file, args, opts] = mk(h.command);
         // A fresh swarm state per run: earlier runs' queue slots must not make this one wait.
         const runEnv = { ...env, SWARM_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-smoke-')) };
+        const t0 = Date.now();
         const r = spawnSync(file, args, { ...opts, env: runEnv, input: JSON.stringify(sample(event, g.matcher)), encoding: 'utf8', timeout: 30000 });
+        const ms = Date.now() - t0;
+        const label = `${event}${g.matcher ? `[${g.matcher}]` : ''} via ${name}`;
+        times.push([ms, label, h.command]);
+        console.log(`${String(ms).padStart(6)} ms  ${label}`);
         runs++;
         const bad = r.error || r.status !== 0 || (r.stderr || '').trim();
         if (bad) {
           failed++;
-          console.log(`FAIL ${event}${g.matcher ? `[${g.matcher}]` : ''} via ${name}: ${h.command}\n  exit=${r.status} ${r.error || ''}\n  ${(r.stderr || '').trim().split('\n').join('\n  ')}`);
+          console.log(`FAIL ${label}: ${h.command}\n  exit=${r.status} ${r.error || ''}\n  ${(r.stderr || '').trim().split('\n').join('\n  ')}`);
         }
       }
     }
   }
 }
+console.log('Slowest runs:');
+for (const [ms, label, cmd] of times.sort((a, b) => b[0] - a[0]).slice(0, 5)) console.log(`${String(ms).padStart(6)} ms  ${label}: ${cmd}`);
 console.log(`${runs - failed}/${runs} hook runs passed`);
 process.exit(runs && !failed ? 0 : 1);
