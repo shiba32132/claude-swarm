@@ -25,7 +25,7 @@ function machine() {
   delete env.SWARM_HOME; delete env.SWARM_AUTO_UPDATE;
   const work = path.join(root, 'work');
   fs.mkdirSync(work);
-  for (const f of ['install.js', 'CLAUDE.md', 'agents', 'skills', 'dashboard', 'plugins', '.claude-plugin']) {
+  for (const f of ['install.js', 'swarm-conventions.md', 'agents', 'skills', 'dashboard', 'plugins', '.claude-plugin']) {
     fs.cpSync(path.join(REPO, f), path.join(work, f), { recursive: true });
   }
   git(work, 'init', '-q');

@@ -1,6 +1,6 @@
 # This repo (claude-swarm)
 
-The root `CLAUDE.md` is the conventions block `install.js` copies into every user's `~/.claude/CLAUDE.md`; keep repo-only notes here.
+`swarm-conventions.md` is the conventions block `install.js` copies into every user's `~/.claude/CLAUDE.md`; keep repo-only notes here. It is not named CLAUDE.md so this repo does not load the block twice.
 
 ## Repo guidelines
 - prChecks: `npm test`; for `plugins/swarm-board` also `cd plugins/swarm-board && claude plugin test . && claude plugin validate .`
