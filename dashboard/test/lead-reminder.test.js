@@ -104,6 +104,26 @@ test('long session: suggests a handoff once per 15 prompts; off when small, disa
   assert.ok(!has(run(P(small), env2)));
 });
 
+test('long session: uses context tokens from the transcript, not its size, when usage is there', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-rem-'));
+  const tp = path.join(home, 't.jsonl');
+  const line = (o) => JSON.stringify(o) + '\n';
+  const reply = (n, side) => line({ type: 'assistant', isSidechain: !!side, message: { usage: { input_tokens: 2, cache_creation_input_tokens: 0, cache_read_input_tokens: n } } });
+  const P = JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 't', prompt: 'x', transcript_path: tp });
+  const has = (env) => /This session is long/.test(context(run(P, { SWARM_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-rem-')), ...env })));
+  // big file (tool lists) but small context: no suggestion even with a 1 KB limit
+  fs.writeFileSync(tp, 'x'.repeat(4096) + '\n' + reply(140000));
+  assert.ok(!has({ SWARM_HANDOFF_KB: '1' }));
+  // context over the limit: suggestion names the tokens
+  fs.writeFileSync(tp, reply(500000));
+  const t = context(run(P, { SWARM_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-rem-')) }));
+  assert.match(t, /~500k context tokens/);
+  // a subagent's (sidechain) larger context does not count; the main chain's last reply does
+  fs.writeFileSync(tp, reply(100000) + reply(900000, true));
+  assert.ok(!has({}));
+  assert.ok(has({ SWARM_HANDOFF_TOKENS: '50000' }));
+});
+
 test('long session: cloud and local both say to hand off and start the new session itself', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-rem-'));
   const big = path.join(home, 'big.jsonl');
