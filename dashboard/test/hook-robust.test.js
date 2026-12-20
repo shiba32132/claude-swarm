@@ -198,7 +198,7 @@ test('a waiter cancelled with Esc (new turn from its sid) never dispatches when 
   const done = runHook(h, { tuid: 'tw', type: 'tester' });
   const t0 = Date.now();
   while (!evs(h).some((e) => e.ev === 'queued')) {
-    assert.ok(Date.now() - t0 < 3000, 'queued in time');
+    assert.ok(Date.now() - t0 < 30e3, 'queued in time'); // a deadline only: a slow runner can take seconds per process start
     await new Promise((r) => setTimeout(r, 25));
   }
   put(h, { ev: 'lead_start', sid: 's1', prompt: 'next turn' }, { ev: 'agent_stop', sid: 'other', aid: 't0', type: 'tester' });
@@ -210,8 +210,10 @@ test('a waiter cancelled with Esc (new turn from its sid) never dispatches when 
 test('fail open: an unusable SWARM_HOME never blocks the call', async () => {
   const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-hr-')), 'not-a-dir');
   fs.writeFileSync(f, '');
+  // Blocking would mean waiting for the lock or the queue: both set to 60 s, so finishing sooner shows the hook failed
+  // open at once, without a wall-clock guess at how slow a runner starts a process.
   const t0 = Date.now();
-  const { code, out } = await runHook(f, { tuid: 'tf', type: 'tester' });
+  const { code, out } = await runHook(f, { tuid: 'tf', type: 'tester', env: { SWARM_LOCK_WAIT_MS: '60000', SWARM_QUEUE_MAX_WAIT_S: '60' } });
   assert.equal(code, 0); assert.equal(out, '');
-  assert.ok(Date.now() - t0 < 5000);
+  assert.ok(Date.now() - t0 < 60e3);
 });

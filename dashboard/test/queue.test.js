@@ -37,7 +37,7 @@ function runHook(h, { tuid, type, env = {}, sid = 's1' }) {
   return { child, done, exited: () => child.exitCode !== null };
 }
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(cond, ms = 3000) {
+async function until(cond, ms = 30e3) { // a deadline only: returns as soon as cond holds
   const t0 = Date.now();
   while (!cond()) { if (Date.now() - t0 > ms) throw new Error('timed out'); await delay(25); }
 }
