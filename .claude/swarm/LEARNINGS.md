@@ -38,3 +38,7 @@
 - Evidence: 2026-12-20, Lead main 9 set `disableClaudeAiConnectors: true` and later `deniedMcpServers: [Gmail]`; across 3 user turns ToolSearch still loaded the Gmail tools.
 - Rule: When thinking of a separate cloud environment just to drop connectors, estimate the saving first; split only for a heavy connector (tens of k tokens, like Higgsfield ~35-40k). Light ones (Google, ~5-10k) are not worth a second setup script, missing secrets and wrong-pick restarts.
 - Evidence: 2026-12-20, baseline ~145k with Higgsfield vs ~107k without; after Higgsfield was dropped, the user chose one environment (branch claude/connector-routing kept, not merged).
+
+### Giới hạn lineage của session cloud
+- Rule: When a cloud Lead hands off, check `get_session` → `lineage` (depth/limit) first; at depth = limit − 1 warn the user that the next handoff needs a session they open by hand; at the limit, write the handoff to `thoughts/shared/plans/` and give the user one sentence to paste into a new session (it restarts at depth 0).
+- Evidence: 2026-12-20, Lead main 10 at depth 8/8: `create_session` refused ("cannot start sessions, or create, fire or re-arm routines and reminders. No user or organization setting changes this limit"), so no automatic handoff, not even via a scheduled task.
