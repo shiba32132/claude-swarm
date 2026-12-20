@@ -28,7 +28,7 @@ Only at a natural break, and only if: no running workers, no pending user questi
 
 **Cloud** (`CLAUDE_CODE_REMOTE=true`):
 1. Write the handoff as above (copy in `thoughts/shared/plans/`), append `Lead: <Lead's session id>` (your own, from `get_session`, if you are Lead; else the Lead you report to) and, if you are Lead, the open child sessions (`list_sessions children: true`, unfinished only).
-2. `create_session` with the same repo (`source_url`), `source_revision` = the pushed branch, the handoff inline as `prompt` plus "Read carefully and continue".
+2. Write the prompt you will send to a temp file and run `node ~/.claude/swarm/app/connector-route.js --text-file <file>`; pass `environment_id` of the "claude-swarm Connectors" environment (find it by name with `list_environments`) when it prints `"env":"connectors"`, else the Default environment (unused connectors drop at the next session). Then `create_session` with the same repo (`source_url`), `source_revision` = the pushed branch, the handoff inline as `prompt` plus "Read carefully and continue".
 3. Tell the user in one line with the new link. A sub session also `send_message`s its Lead: "<old> moved to <new>".
 4. New Lead, on start: `send_message` each child "Lead moved to <new id>; report to it from now on".
 5. The old session stops working; until archived, if it still gets a message, it forwards it to the new session and replies to the sender with the new id.

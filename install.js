@@ -80,6 +80,7 @@ if (BOARD) {
 if (REMINDER) {
   fs.mkdirSync(APP, { recursive: true });
   fs.copyFileSync(path.join(SRC, 'dashboard', 'lead-reminder.js'), path.join(APP, 'lead-reminder.js'));
+  fs.copyFileSync(path.join(SRC, 'dashboard', 'connector-route.js'), path.join(APP, 'connector-route.js'));
 }
 if (READ_GUARD) {
   fs.mkdirSync(APP, { recursive: true });
