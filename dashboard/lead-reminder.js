@@ -4,8 +4,10 @@
 // whose system prompt predates the swarm, following the Lead rules.
 // The full reminder goes out on the first prompt after the session (re)starts or compacts; later prompts
 // get a one-line nudge. A per-session marker file tracks this; the SessionStart hook deletes it.
-// The marker holds JSON {n, lastSuggest}: n counts prompts. When the transcript is >= SWARM_HANDOFF_KB (default 600)
-// or n >= SWARM_HANDOFF_PROMPTS (default 40), a handoff is suggested (at most once per 15 prompts).
+// The marker holds JSON {n, lastSuggest}: n counts prompts. A handoff is suggested (at most once per 15 prompts) when the
+// context of the last main-chain reply is >= SWARM_HANDOFF_TOKENS (default 400000; from its usage in the transcript),
+// or, only when no usage is found, the transcript is >= SWARM_HANDOFF_KB (default 600), or n >= SWARM_HANDOFF_PROMPTS (default 40).
+// Tokens, not KB, because cloud transcripts swell with connector tool lists that never reach the context.
 // Disable with SWARM_LEAD_REMINDER=0 (all) or SWARM_HANDOFF=0 (only the handoff suggestion). Never fails the prompt.
 'use strict';
 const fs = require('fs');
@@ -26,6 +28,24 @@ const REMINDER = [
 const NUDGE = 'Swarm: you are Lead — small work yourself, delegate large/parallel/risky work per the swarm rules; docs vs code: follow the code, list each inconsistency.';
 // Same dir as lib.STATE_DIR; not required from lib.js because --no-board installs this file alone.
 const STATE_DIR = path.join(process.env.SWARM_HOME || path.join(os.homedir(), '.claude', 'swarm'), 'state');
+// Context tokens of the last main-chain assistant reply, read from the transcript's tail; null when none is found.
+function contextTokens(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const size = fs.fstatSync(fd).size, len = Math.min(size, 1 << 20);
+    const buf = Buffer.alloc(len);
+    fs.readSync(fd, buf, 0, len, size - len);
+    const lines = buf.toString('utf8').split('\n');
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (!lines[i].includes('"usage"')) continue;
+      let e; try { e = JSON.parse(lines[i]); } catch { continue; } // the cut first line, or not JSON
+      const u = e && e.type === 'assistant' && !e.isSidechain && e.message && e.message.usage;
+      if (u) return (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+    }
+  } catch { /* no transcript */ } finally { if (fd !== undefined) fs.closeSync(fd); }
+  return null;
+}
 const marker = (sid) => path.join(STATE_DIR, `${String(sid).replace(/[^\w.-]/g, '_')}.lead-reminded`);
 
 let input = '';
@@ -59,12 +79,16 @@ process.stdin.on('end', () => {
       } else st = { n: 0 };
       st.n = (Number(st.n) || 0) + 1;
       if (process.env.SWARM_HANDOFF !== '0') {
+        const tok = contextTokens(h.transcript_path);
         let kb = 0;
-        try { kb = Math.round(fs.statSync(h.transcript_path).size / 1024); } catch { /* not long */ }
+        if (tok === null) try { kb = Math.round(fs.statSync(h.transcript_path).size / 1024); } catch { /* not long */ }
+        const maxTok = Number(process.env.SWARM_HANDOFF_TOKENS) || 400000;
         const maxKb = Number(process.env.SWARM_HANDOFF_KB) || 600;
         const maxN = Number(process.env.SWARM_HANDOFF_PROMPTS) || 40;
-        if ((kb >= maxKb || st.n >= maxN) && !(st.lastSuggest && st.n - st.lastSuggest < 15)) {
-          const long = `This session is long (~${kb} KB transcript, ${st.n} prompts). At a natural break (after finishing the current request, never mid-task), `;
+        const big = tok === null ? kb >= maxKb : tok >= maxTok;
+        if ((big || st.n >= maxN) && !(st.lastSuggest && st.n - st.lastSuggest < 15)) {
+          const size = tok === null ? `~${kb} KB transcript` : `~${Math.round(tok / 1000)}k context tokens`;
+          const long = `This session is long (${size}, ${st.n} prompts). At a natural break (after finishing the current request, never mid-task), `;
           text += ` ${long}hand off and start the new session yourself, following skill \`handoff\` (section Auto move); if its safety conditions fail, ask the user in one line instead.`;
           st.lastSuggest = st.n;
         }
