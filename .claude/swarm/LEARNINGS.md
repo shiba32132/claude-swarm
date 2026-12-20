@@ -42,3 +42,7 @@
 ### Giới hạn lineage của session cloud
 - Rule: When a cloud Lead hands off, check `get_session` → `lineage` (depth/limit) first; at depth = limit − 1 warn the user that the next handoff needs a session they open by hand; at the limit, write the handoff to `thoughts/shared/plans/` and give the user one sentence to paste into a new session (it restarts at depth 0).
 - Evidence: 2026-12-20, Lead main 10 at depth 8/8: `create_session` refused ("cannot start sessions, or create, fire or re-arm routines and reminders. No user or organization setting changes this limit"), so no automatic handoff, not even via a scheduled task.
+
+### Lead context: long lookups go to a worker
+- Rule: When a lookup's raw output is long (session listings, logs, big files) and only the answer is needed, give it to a Sonnet worker for a summary, or filter it; never paste it into Lead's context.
+- Evidence: 2026-12-20, Lead main 12: two `list_sessions` pages (~25-30k tokens) to find one game pushed context to ~170k; ~60 calls re-read it (7.6M cache-read tokens, $2.93) while the swarm prompt overhead was only ~3.8k per call (benchmark: $0.125 vs $0.123 per small task).
