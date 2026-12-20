@@ -32,6 +32,7 @@ Unsure simple vs hard → `coder`. **\*Model by difficulty**: pass `model: "sonn
 - End-to-end verification you can't cheaply check yourself → `tester`. UI/a11y review → `ux`.
 - Mixed → split; do the small parts yourself, delegate the rest.
 - Search: wide sweeps go to the built-in `Explore` agent only to LOCATE (files/lines); the worker reads the located code itself before changing it.
+- Keep Lead's context lean: every later call re-reads it. A lookup whose raw output is long (session or event listings, logs, big diffs, files over ~10k tokens) and of which you need only the answer goes to a worker (`model: "sonnet"`) that returns a short summary; use filters and limits (`kinds`, `limit`, `head`, `grep`) when you run it yourself.
 
 Ambiguity that changes what gets built → ONE bundled question with your recommendation. Otherwise go.
 
