@@ -36,3 +36,5 @@
 - Evidence: 2026-12-20, Lead main 7 handed off after 2 minutes at 140k/1M tokens (threshold 784k), saying "session đã dài"; the user asked why ("mới nhờ archived thôi mà session dài rồi à?").
 - Rule: When you want claude.ai connectors on or off for a session, decide before the session starts (environment variable `ENABLE_CLAUDEAI_MCP_SERVERS` or the environment chosen in `create_session`); changing `~/.claude/settings.json` mid-session does nothing.
 - Evidence: 2026-12-20, Lead main 9 set `disableClaudeAiConnectors: true` and later `deniedMcpServers: [Gmail]`; across 3 user turns ToolSearch still loaded the Gmail tools.
+- Rule: When thinking of a separate cloud environment just to drop connectors, estimate the saving first; split only for a heavy connector (tens of k tokens, like Higgsfield ~35-40k). Light ones (Google, ~5-10k) are not worth a second setup script, missing secrets and wrong-pick restarts.
+- Evidence: 2026-12-20, baseline ~145k with Higgsfield vs ~107k without; after Higgsfield was dropped, the user chose one environment (branch claude/connector-routing kept, not merged).
