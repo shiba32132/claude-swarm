@@ -66,10 +66,15 @@ function home(url, { token = TOKEN, host = 'host-A' } = {}) {
   fs.writeFileSync(path.join(h, 'host-id'), host);
   return h;
 }
+// A test that fails while a hook is still queued must not leave it waiting (up to 30 min): its stdio pipes
+// would keep this file's process, and `npm test`, alive.
+const children = new Set();
+test.after(() => children.forEach((c) => c.kill()));
 function runHook(h, input, env = {}) {
   const child = spawn(process.execPath, [HOOK], {
     env: { ...process.env, SWARM_HOME: h, SWARM_DASH_AUTOSTART: '0', SWARM_SYNC: '0', SWARM_REMOTE_POLL_MS: '100', SWARM_QUEUE_POLL_MS: '100', ...env },
   });
+  children.add(child);
   let out = '';
   child.stdout.on('data', (d) => (out += d));
   const done = new Promise((resolve) => child.on('exit', (code) => resolve({ code, out })));

@@ -173,10 +173,15 @@ test('lock release: never removes a lock it no longer owns', () => {
   assert.deepEqual(leftovers(), [], 'releases its own lock');
 });
 
+// A test that fails while a hook is still queued must not leave it waiting (up to 30 min): its stdio pipes
+// would keep this file's process, and `npm test`, alive.
+const children = new Set();
+test.after(() => children.forEach((c) => c.kill()));
 function runHook(home, { sid = 's1', tuid, type, env = {} }) {
   const child = spawn(process.execPath, [HOOK], {
     env: { ...process.env, SWARM_HOME: home, SWARM_DASH_AUTOSTART: '0', SWARM_QUEUE_POLL_MS: '100', ...env },
   });
+  children.add(child);
   let out = '';
   child.stdout.on('data', (d) => (out += d));
   const done = new Promise((resolve) => child.on('exit', (code) => resolve({ code, out })));
