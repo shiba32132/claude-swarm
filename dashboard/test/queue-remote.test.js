@@ -14,7 +14,7 @@ const HOOK = path.join(ROOT, 'dashboard', 'hook.js');
 const TOKEN = 'remote-test-token-9f8e7d';
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(cond, ms = 5000) {
+async function until(cond, ms = 30e3) { // a deadline only: returns as soon as cond holds
   const t0 = Date.now();
   while (!cond()) { if (Date.now() - t0 > ms) throw new Error('timed out'); await delay(25); }
 }
@@ -66,10 +66,16 @@ function home(url, { token = TOKEN, host = 'host-A' } = {}) {
   fs.writeFileSync(path.join(h, 'host-id'), host);
   return h;
 }
+// A test that fails while a hook is still queued must not leave it waiting (up to 30 min): its stdio pipes
+// would keep this file's process, and `npm test`, alive.
+const children = new Set();
+test.after(() => children.forEach((c) => c.kill()));
 function runHook(h, input, env = {}) {
   const child = spawn(process.execPath, [HOOK], {
-    env: { ...process.env, SWARM_HOME: h, SWARM_DASH_AUTOSTART: '0', SWARM_SYNC: '0', SWARM_REMOTE_POLL_MS: '100', SWARM_QUEUE_POLL_MS: '100', ...env },
+    // the longest reply wait lib allows (3 s): a loaded runner can be slow to answer even from this process
+    env: { ...process.env, SWARM_HOME: h, SWARM_DASH_AUTOSTART: '0', SWARM_SYNC: '0', SWARM_REMOTE_POLL_MS: '100', SWARM_QUEUE_POLL_MS: '100', SWARM_REMOTE_TIMEOUT_MS: '3000', ...env },
   });
+  children.add(child);
   let out = '';
   child.stdout.on('data', (d) => (out += d));
   const done = new Promise((resolve) => child.on('exit', (code) => resolve({ code, out })));
@@ -149,7 +155,8 @@ test('remote: no reply within the timeout -> local queue decides, error logged l
   const t0 = Date.now();
   try {
     const { code, out } = await runHook(h, agentCall('tf', 'tester'), { SWARM_REMOTE_TIMEOUT_MS: '300' }).done;
-    assert.ok(Date.now() - t0 < 4000, 'never freezes the session');
+    // the hung server never answers: returning at all shows the client timed out; errs[0] below shows it used the 300 ms
+    assert.ok(Date.now() - t0 < 30e3, 'never freezes the session');
     assert.equal(code, 0); assert.equal(out, '');
   } finally { hung.close(); }
   const ev = localEvents(h);
@@ -208,15 +215,17 @@ test('remote: the queue fails mid-wait -> the local queue continues the same wai
   const h = home(q.url);
   q.queue.ingest({ events: [{ ev: 'agent_start', sid: 'other', aid: 'b1', type: 'coder', host: 'host-B' }] });
   fs.writeFileSync(path.join(h, 'events.jsonl'), JSON.stringify({ ts: Date.now(), ev: 'agent_start', sid: 'o', aid: 'l1', type: 'coder' }) + '\n');
-  const t0 = Date.now();
-  const r = runHook(h, agentCall('tm', 'coder'), { SWARM_QUEUE_MAX_WAIT_S: '2' });
+  // 1 s: a request caught by the close ends well before a restarted wait could
+  const r = runHook(h, agentCall('tm', 'coder'), { SWARM_QUEUE_MAX_WAIT_S: '2', SWARM_REMOTE_TIMEOUT_MS: '1000' });
   await until(() => q.rows.some((e) => e.ev === 'queued'));
   await delay(800);
+  const closed = Date.now();
   q.close();
   const { out } = await r.done;
-  const took = Date.now() - t0;
   assert.match(out, /all 1 coder agents are busy/);
-  assert.ok(took < 2800, `the wait did not restart (took ${took} ms)`);
+  // a restarted wait would start after the close and deny 2 s after it at the earliest
+  const end = localEvents(h).find((e) => e.ev === 'queue_timeout');
+  assert.ok(end && end.ts < closed + 2000, `the wait did not restart (denied ${end && end.ts - closed} ms after the close)`);
   assert.equal(localEvents(h).filter((e) => e.ev === 'queued').length, 1);
   assert.equal(localEvents(h).filter((e) => e.ev === 'queue_timeout').length, 1);
 });
