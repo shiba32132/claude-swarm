@@ -30,3 +30,7 @@
 ### Windows hook commands: quote inside the path, never the whole path
 - Rule: When a hook command path has spaces on Windows, quote only the spaces inside it (`C:/Program" "Files/nodejs/node.exe D:/my" "home/.../hook.js`), never the whole path: raw `cmd /c` strips the first and last quote of a line that starts with one.
 - Evidence: 2026-12-19, CI job windows-install (node in C:\Program Files + profile with a space): raw `cmd /c` failed with whole-path quotes; with inner quotes 33/33 hook runs pass via raw cmd /c, cmd /s /c and Git Bash.
+
+### Chỉ handoff khi phiên thật sự dài
+- Rule: When deciding to hand off, check real context use first (`get_session` → `context_usage.used_tokens`, or the long-session reminder); hand off only when the reminder fires or usage is near the autocompact threshold, never just because the previous session handed off or a task (archiving) finished.
+- Evidence: 2026-12-20, Lead main 7 handed off after 2 minutes at 140k/1M tokens (threshold 784k), saying "session đã dài"; the user asked why ("mới nhờ archived thôi mà session dài rồi à?").
