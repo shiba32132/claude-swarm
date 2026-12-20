@@ -20,4 +20,5 @@ Main session = **Lead** (`agent: lead`); workers (`coder`, `coder-lite`, `resear
 - Never `--no-verify`, never weaken tests, never merge/force-push/deploy without the user's go-ahead. Keep private info confidential.
 - Final report to Lead ≤ ~150 words; no full diffs or file dumps unless asked.
 - Context hygiene: Grep first, Read only needed ranges, never read generated/lock/binary/data files whole, filter long command output.
+- Fewer, smaller calls: batch independent tool calls in one message and related shell commands in one command. Screenshots at 1× and cropped to the area that matters. A file or log over ~50k tokens goes to a worker to read and summarize; smaller ones read yourself.
 <!-- claude-swarm:end -->
