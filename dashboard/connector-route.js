@@ -15,7 +15,6 @@ const KEYWORDS = {
   Google_Docs: ['google doc', 'tài liệu google', 'tai lieu google', 'docs.google.com/document'],
   Google_Sheets: ['google sheet', 'spreadsheet', 'bảng tính', 'bang tinh', 'docs.google.com/spreadsheets'],
   Google_Slides: ['google slide', 'slide deck', 'slides', 'presentation', 'làm slide', 'lam slide', 'bài thuyết trình', 'bai thuyet trinh', 'trình chiếu', 'trinh chieu', 'docs.google.com/presentation'],
-  Higgsfield: ['higgsfield', 'tạo ảnh bằng ai', 'tạo video bằng ai', 'tao anh bang ai', 'tao video bang ai', 'generate image', 'generate video', 'ai video', 'ai image', 'avatar video', 'ảnh ai', 'video ai'],
   Cloudflare_Developer_Platform: ['cloudflare', 'workers kv', 'd1', 'r2 bucket', 'wrangler'],
   Claude_Docs: ['claude docs', 'tài liệu claude', 'tai lieu claude'],
 };

@@ -16,7 +16,7 @@ test('Vietnamese and English keywords hit', () => {
   assert.deepEqual(names('Check my INBOX'), ['Gmail']);
   assert.ok(names('mở bảng tính doanh thu').includes('Google_Sheets'));
   assert.ok(names('make a presentation').includes('Google_Slides'));
-  assert.ok(names('tạo video bằng AI cho quảng cáo').includes('Higgsfield'));
+  assert.deepEqual(names('tạo video bằng AI cho quảng cáo'), []); // Higgsfield removed (not used)
   assert.ok(names('deploy with wrangler to cloudflare').includes('Cloudflare_Developer_Platform'));
 });
 

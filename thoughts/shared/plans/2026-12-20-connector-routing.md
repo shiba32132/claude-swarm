@@ -12,7 +12,7 @@ Why: claude.ai connectors (Gmail, Drive, Docs, Sheets, Slides, Higgsfield, Cloud
      - Docs: google doc(s), tài liệu google, `docs.google.com/document`
      - Sheets: sheet(s), spreadsheet, bảng tính, google sheet, `docs.google.com/spreadsheets`
      - Slides: slide(s), presentation, bài thuyết trình, trình chiếu, `docs.google.com/presentation`
-     - Higgsfield: higgsfield, tạo ảnh/video bằng AI, generate image/video, ai video, ai image, avatar video, ảnh AI, video AI
+     - (Higgsfield removed 2026-12-20: the user no longer uses it)
      - Cloudflare_Developer_Platform: cloudflare, workers kv, d1, r2 bucket, wrangler
      - Claude_Docs: "claude docs", tài liệu claude
      Word-boundary matching so "email" ≠ "emailer"-type false positives where practical; "mail" must not match inside "gmail" double-count (fine to dedupe). Avoid bare ambiguous short words that fire on code talk (e.g. "doc", "sheet" alone inside "stylesheet" must NOT match → use word boundaries).
