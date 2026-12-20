@@ -88,7 +88,7 @@ if (READ_GUARD) {
 
 // 3) Shared conventions block in CLAUDE.md (only the marked block is replaced).
 fs.mkdirSync(path.dirname(MD), { recursive: true });
-const block = fs.readFileSync(path.join(SRC, 'CLAUDE.md'), 'utf8').trim();
+const block = fs.readFileSync(path.join(SRC, 'swarm-conventions.md'), 'utf8').trim();
 let text = fs.existsSync(MD) ? fs.readFileSync(MD, 'utf8') : '';
 const re = /<!-- claude-swarm:begin -->[\s\S]*?<!-- claude-swarm:end -->/;
 text = re.test(text) ? text.replace(re, () => block) : (text.trimEnd() + '\n\n' + block + '\n').trimStart();

@@ -220,7 +220,7 @@ Dùng `HTTPS_PROXY` nếu có. Trên Windows: `%LOCALAPPDATA%\nodejs\node.exe ne
 ```
 agents/        lead.md (phiên chính) + coder, coder-lite, researcher, reviewer, tester, ux
 skills/        engineering-standards (chuẩn code), handoff, remember
-CLAUDE.md      quy ước chung: thư mục thoughts/shared/, mục "## Repo guidelines"
+swarm-conventions.md  quy ước chung: thư mục thoughts/shared/, mục "## Repo guidelines"
 dashboard/     hook.js (ghi log hoạt động), update.js (tự cập nhật), lib.js, queue-core.js (logic hàng đợi), server.js + index.html (web), statusline.js, sync.js (sự kiện của các máy khác cho bảng)
 queue-server/  Cloudflare Worker + Durable Object: hàng đợi chung cho mọi máy
 plugins/swarm-board/   mod pane cạnh khung chat (đọc ~/.claude/swarm/events.jsonl và remote-events.jsonl)
