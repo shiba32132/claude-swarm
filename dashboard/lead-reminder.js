@@ -5,8 +5,9 @@
 // The full reminder goes out on the first prompt after the session (re)starts or compacts; later prompts
 // get a one-line nudge. A per-session marker file tracks this; the SessionStart hook deletes it.
 // The marker holds JSON {n, lastSuggest}: n counts prompts. A handoff is suggested (at most once per 15 prompts) when the
-// context of the last main-chain reply is >= SWARM_HANDOFF_TOKENS (default 400000; from its usage in the transcript),
+// context of the last main-chain reply is >= SWARM_HANDOFF_TOKENS (default 75% of the context window; from its usage in the transcript),
 // or, only when no usage is found, the transcript is >= SWARM_HANDOFF_KB (default 600), or n >= SWARM_HANDOFF_PROMPTS (default 40).
+// Window: SWARM_CONTEXT_WINDOW, else 1000000 when the model (last reply or ANTHROPIC_MODEL) names [1m], else 400000.
 // Tokens, not KB, because cloud transcripts swell with connector tool lists that never reach the context.
 // Disable with SWARM_LEAD_REMINDER=0 (all) or SWARM_HANDOFF=0 (only the handoff suggestion). Never fails the prompt.
 'use strict';
@@ -28,7 +29,7 @@ const REMINDER = [
 const NUDGE = 'Swarm: you are Lead — small work yourself, delegate large/parallel/risky work per the swarm rules; docs vs code: follow the code, list each inconsistency.';
 // Same dir as lib.STATE_DIR; not required from lib.js because --no-board installs this file alone.
 const STATE_DIR = path.join(process.env.SWARM_HOME || path.join(os.homedir(), '.claude', 'swarm'), 'state');
-// Context tokens of the last main-chain assistant reply, read from the transcript's tail; null when none is found.
+// Context tokens (tok) and model of the last main-chain assistant reply, read from the transcript's tail; tok null when none is found.
 function contextTokens(file) {
   let fd;
   try {
@@ -41,10 +42,10 @@ function contextTokens(file) {
       if (!lines[i].includes('"usage"')) continue;
       let e; try { e = JSON.parse(lines[i]); } catch { continue; } // the cut first line, or not JSON
       const u = e && e.type === 'assistant' && !e.isSidechain && e.message && e.message.usage;
-      if (u) return (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+      if (u) return { tok: (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0), model: e.message.model || '' };
     }
   } catch { /* no transcript */ } finally { if (fd !== undefined) fs.closeSync(fd); }
-  return null;
+  return { tok: null, model: '' };
 }
 const marker = (sid) => path.join(STATE_DIR, `${String(sid).replace(/[^\w.-]/g, '_')}.lead-reminded`);
 
@@ -79,10 +80,11 @@ process.stdin.on('end', () => {
       } else st = { n: 0 };
       st.n = (Number(st.n) || 0) + 1;
       if (process.env.SWARM_HANDOFF !== '0') {
-        const tok = contextTokens(h.transcript_path);
+        const { tok, model } = contextTokens(h.transcript_path);
         let kb = 0;
         if (tok === null) try { kb = Math.round(fs.statSync(h.transcript_path).size / 1024); } catch { /* not long */ }
-        const maxTok = Number(process.env.SWARM_HANDOFF_TOKENS) || 400000;
+        const win = Number(process.env.SWARM_CONTEXT_WINDOW) || (/\[1m\]/i.test(`${model} ${process.env.ANTHROPIC_MODEL || ''}`) ? 1e6 : 400000);
+        const maxTok = Number(process.env.SWARM_HANDOFF_TOKENS) || Math.round(win * 0.75);
         const maxKb = Number(process.env.SWARM_HANDOFF_KB) || 600;
         const maxN = Number(process.env.SWARM_HANDOFF_PROMPTS) || 40;
         const big = tok === null ? kb >= maxKb : tok >= maxTok;
