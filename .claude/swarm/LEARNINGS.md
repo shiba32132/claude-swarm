@@ -34,3 +34,5 @@
 ### Chỉ handoff khi phiên thật sự dài
 - Rule: When deciding to hand off, check real context use first (`get_session` → `context_usage.used_tokens`, or the long-session reminder); hand off only when the reminder fires or usage is near the autocompact threshold, never just because the previous session handed off or a task (archiving) finished.
 - Evidence: 2026-12-20, Lead main 7 handed off after 2 minutes at 140k/1M tokens (threshold 784k), saying "session đã dài"; the user asked why ("mới nhờ archived thôi mà session dài rồi à?").
+- Rule: When you want claude.ai connectors on or off for a session, decide before the session starts (environment variable `ENABLE_CLAUDEAI_MCP_SERVERS` or the environment chosen in `create_session`); changing `~/.claude/settings.json` mid-session does nothing.
+- Evidence: 2026-12-20, Lead main 9 set `disableClaudeAiConnectors: true` and later `deniedMcpServers: [Gmail]`; across 3 user turns ToolSearch still loaded the Gmail tools.
