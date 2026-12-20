@@ -28,10 +28,83 @@ test('findClaudePid: skips shells, else unknown (undefined) when the walk fails 
   assert.equal(hook.findClaudePid(parent, 'linux', 10), 8);
   assert.equal(hook.findClaudePid(parent, 'darwin', 8), 8, 'parent is not a shell: it is Claude Code');
   assert.equal(hook.findClaudePid(() => { throw new Error('EACCES'); }, 'linux', 10), undefined, 'walk failed');
-  assert.equal(hook.findClaudePid(parent, 'win32', 10), undefined, 'windows');
   const allShells = (pid) => ({ ppid: pid - 1, comm: 'sh' });
   assert.equal(hook.findClaudePid(allShells, 'linux', 100), undefined, 'no non-shell ancestor within reach');
   assert.equal(hook.findClaudePid(allShells, 'linux', 3), undefined, 'reached init');
+});
+
+test('findClaudePid on win32: one encoded PowerShell walk from the start pid; any failure is unknown', () => {
+  const calls = [];
+  const run = (file, args, opts) => { calls.push({ file, args, opts }); return '4242\r\n'; };
+  assert.equal(hook.findClaudePid(null, 'win32', 1234, run), 4242);
+  const { file, args, opts } = calls[0];
+  assert.equal(file, path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'));
+  assert.deepEqual(args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-EncodedCommand']);
+  const script = Buffer.from(args[3], 'base64').toString('utf16le');
+  assert.match(script, /^\$p = 1234;/);
+  assert.match(script, /\$shells = @\('cmd.exe', 'bash.exe', 'sh.exe', 'powershell.exe', 'pwsh.exe'\)/);
+  assert.match(script, /\$claude = @\('claude.exe', 'node.exe', 'bun.exe'\)/);
+  // only Claude Code is accepted: past shells, and any other process (a launcher that may exit) is unknown
+  assert.match(script, /if \(\$claude -contains \$n\) \{ \$p; break \}\n  if \(\$shells -notcontains \$n\) \{ break \}/);
+  assert.ok(opts.windowsHide && opts.timeout > 0);
+  assert.equal(hook.findClaudePid(null, 'win32', 1234, () => { throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }); }), undefined);
+  assert.equal(hook.findClaudePid(null, 'win32', 1234, () => ''), undefined, 'only shells within reach');
+  assert.equal(hook.findClaudePid(null, 'win32', 1234, () => 'garbage'), undefined);
+  const tried = [];
+  const noAbs = (file) => { tried.push(file); if (tried.length === 1) throw Object.assign(new Error('spawn'), { code: 'ENOENT' }); return '7'; };
+  assert.equal(hook.findClaudePid(null, 'win32', 1234, noAbs), 7);
+  assert.equal(tried[1], 'powershell.exe', 'falls back to PATH only when the absolute path is missing');
+});
+
+test('cachedClaudePid: reuses a live cached pid, looks a dead one up again, keeps a failure for 10 min', () => {
+  let n = 0;
+  const find = (pid) => () => { n++; return pid; };
+  fs.rmSync(hook.cpidFile('w/1'), { force: true });
+  assert.equal(hook.cachedClaudePid('w/1', find(process.pid)), process.pid);
+  assert.equal(hook.cachedClaudePid('w/1', find(1)), process.pid, 'cache hit');
+  assert.equal(n, 1);
+  fs.writeFileSync(hook.cpidFile('w/1'), String(deadPid()));
+  assert.equal(hook.cachedClaudePid('w/1', find(process.pid)), process.pid, 'dead cached pid: recomputed');
+  assert.equal(n, 2);
+  fs.rmSync(hook.cpidFile('w/2'), { force: true });
+  assert.equal(hook.cachedClaudePid('w/2', find(undefined)), undefined);
+  assert.equal(hook.cachedClaudePid('w/2', find(process.pid)), undefined, 'recent failure: no new lookup');
+  assert.equal(n, 3);
+  const old = (Date.now() - 11 * 60e3) / 1000;
+  fs.utimesSync(hook.cpidFile('w/2'), old, old);
+  assert.equal(hook.cachedClaudePid('w/2', find(process.pid)), process.pid, 'old failure: looked up again');
+  assert.equal(n, 4);
+});
+
+test('SessionStart resume drops the cached Claude Code pid', () => {
+  fs.mkdirSync(path.dirname(hook.cpidFile('r1')), { recursive: true });
+  fs.writeFileSync(hook.cpidFile('r1'), String(process.pid));
+  spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ hook_event_name: 'SessionStart', session_id: 'r1', source: 'resume' }),
+    env: { ...process.env, SWARM_HOME: HOME, SWARM_DASH_AUTOSTART: '0', SWARM_AUTO_UPDATE: '0' } });
+  assert.ok(!fs.existsSync(hook.cpidFile('r1')));
+});
+
+test('agentTranscript: agent_transcript_path if given, else derived from transcript_path (POSIX and Windows paths)', () => {
+  const { agentTranscript } = hook;
+  assert.equal(agentTranscript({ agent_transcript_path: '/t/a.jsonl', transcript_path: '/p/s.jsonl', agent_id: 'a1' }), '/t/a.jsonl');
+  assert.equal(agentTranscript({ transcript_path: '/h/.claude/projects/p/sid.jsonl', agent_id: 'a1' }, path.posix),
+    '/h/.claude/projects/p/sid/subagents/agent-a1.jsonl');
+  assert.equal(agentTranscript({ transcript_path: 'C:\\Users\\x\\.claude\\projects\\p\\sid.jsonl', agent_id: 'a1' }, path.win32),
+    'C:\\Users\\x\\.claude\\projects\\p\\sid\\subagents\\agent-a1.jsonl');
+  for (const h of [{}, { transcript_path: '/p/s.jsonl' }, { transcript_path: '/p/s.txt', agent_id: 'a1' }, { transcript_path: 7, agent_id: 'a1' }]) {
+    assert.equal(agentTranscript(h), undefined);
+  }
+});
+
+test('SubagentStart logs the subagent transcript as tp', () => {
+  const h = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-hr-'));
+  const run = (x) => spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ hook_event_name: 'SubagentStart', session_id: 's1',
+    cwd: '/w', agent_type: 'coder', ...x }), env: { ...process.env, SWARM_HOME: h, SWARM_DASH_AUTOSTART: '0' } });
+  run({ agent_id: 'a1', transcript_path: path.join(h, 's1.jsonl') });
+  run({ agent_id: 'a2', transcript_path: path.join(h, 's1.jsonl'), agent_transcript_path: path.join(h, 'given.jsonl') });
+  run({ agent_id: 'a3' });
+  assert.deepEqual(evs(h).filter((e) => e.ev === 'agent_start').map((e) => [e.aid, e.tp]),
+    [['a1', path.join(h, 's1', 'subagents', 'agent-a1.jsonl')], ['a2', path.join(h, 'given.jsonl')], ['a3', undefined]]);
 });
 
 test('lock: stale when its owner process is dead, even if fresh', () => {
@@ -100,10 +173,15 @@ test('lock release: never removes a lock it no longer owns', () => {
   assert.deepEqual(leftovers(), [], 'releases its own lock');
 });
 
+// A test that fails while a hook is still queued must not leave it waiting (up to 30 min): its stdio pipes
+// would keep this file's process, and `npm test`, alive.
+const children = new Set();
+test.after(() => children.forEach((c) => c.kill()));
 function runHook(home, { sid = 's1', tuid, type, env = {} }) {
   const child = spawn(process.execPath, [HOOK], {
     env: { ...process.env, SWARM_HOME: home, SWARM_DASH_AUTOSTART: '0', SWARM_QUEUE_POLL_MS: '100', ...env },
   });
+  children.add(child);
   let out = '';
   child.stdout.on('data', (d) => (out += d));
   const done = new Promise((resolve) => child.on('exit', (code) => resolve({ code, out })));
@@ -120,7 +198,7 @@ test('a waiter cancelled with Esc (new turn from its sid) never dispatches when 
   const done = runHook(h, { tuid: 'tw', type: 'tester' });
   const t0 = Date.now();
   while (!evs(h).some((e) => e.ev === 'queued')) {
-    assert.ok(Date.now() - t0 < 3000, 'queued in time');
+    assert.ok(Date.now() - t0 < 30e3, 'queued in time'); // a deadline only: a slow runner can take seconds per process start
     await new Promise((r) => setTimeout(r, 25));
   }
   put(h, { ev: 'lead_start', sid: 's1', prompt: 'next turn' }, { ev: 'agent_stop', sid: 'other', aid: 't0', type: 'tester' });
@@ -132,8 +210,10 @@ test('a waiter cancelled with Esc (new turn from its sid) never dispatches when 
 test('fail open: an unusable SWARM_HOME never blocks the call', async () => {
   const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-hr-')), 'not-a-dir');
   fs.writeFileSync(f, '');
+  // Blocking would mean waiting for the lock or the queue: both set to 60 s, so finishing sooner shows the hook failed
+  // open at once, without a wall-clock guess at how slow a runner starts a process.
   const t0 = Date.now();
-  const { code, out } = await runHook(f, { tuid: 'tf', type: 'tester' });
+  const { code, out } = await runHook(f, { tuid: 'tf', type: 'tester', env: { SWARM_LOCK_WAIT_MS: '60000', SWARM_QUEUE_MAX_WAIT_S: '60' } });
   assert.equal(code, 0); assert.equal(out, '');
-  assert.ok(Date.now() - t0 < 5000);
+  assert.ok(Date.now() - t0 < 60e3);
 });

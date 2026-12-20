@@ -3,7 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import expected from './__fixtures__/parity.expected.js'
 import parityLog from './__fixtures__/parity.jsonl.js'
 import { checkColors } from './make-colors.js'
-import { backdrop as backdropSvg, build, labSvg, marketSvg } from './register'
+import { backdrop as backdropSvg, build, labSvg, markStuck, marketSvg } from './register'
 import { SCENE_BACK, SCENE_MS, SCENE_NORMAL, SCENE_OUT } from './scene.js'
 
 const NOW = 1_800_000_000_000
@@ -30,7 +30,10 @@ test('agents and tasks come from the event log, on terminal and desktop', async 
   on('clock.now', () => ({ value: NOW }))
   on('clock.every', () => ({ value: undefined }))
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
-  on('fs.stat', () => ({ value: { size: LOG.length, mtimeMs: 1, kind: 'file', isLink: false } }))
+  on('fs.stat', (_, e: any) => {
+    if (e.path.endsWith('events.1.jsonl')) throw new Error('ENOENT')
+    return { value: { size: LOG.length, mtimeMs: 1, kind: 'file', isLink: false } }
+  })
   on('fs.read', () => ({ value: LOG }))
 
   await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
@@ -50,8 +53,17 @@ test('agents and tasks come from the event log, on terminal and desktop', async 
   }
 })
 
-const engine = (on: any, log = LOG, remote = { text: '', mtimeMs: 0 }) => {
-  const file = (p: string) => (p.endsWith('remote-events.jsonl') ? remote : { text: log, mtimeMs: 1 })
+// rotated: the text of events.1.jsonl (none when undefined), as the hook leaves it past 32 MB
+// other: more files by path (an agent's transcript) as {text, mtimeMs}
+const engine = (on: any, log = LOG, remote = { text: '', mtimeMs: 0 }, rotated?: string, other: Record<string, { text: string; mtimeMs: number }> = {}) => {
+  // On Windows the engine hands the hooks a resolved path (drive letter, backslashes): match on the POSIX form.
+  const posix = (p: string) => p.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '')
+  const file = (p: string) => {
+    const hit = Object.keys(other).find(k => posix(k) === posix(p))
+    if (hit) return other[hit]!
+    if (p.endsWith('events.1.jsonl')) { if (rotated === undefined) throw new Error('ENOENT'); return { text: rotated, mtimeMs: 1 } }
+    return p.endsWith('remote-events.jsonl') ? remote : { text: log, mtimeMs: 1 }
+  }
   on('command.register', () => ({ value: { command: 'swarm-board' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
@@ -108,6 +120,43 @@ test('the band above the prompt lists running swarm agents', async ($, on) => {
     expect(await ui.find({ type: 'Text', text: /Add multiply/ })).toBeFalsy()
     await ui.unmount()
   }
+})
+
+test('markStuck(): a running agent silent for stuckMs is marked, as dashboard/lib.js; status unchanged', async () => {
+  const { tasks } = build([
+    { ts: NOW - 5e6, ev: 'agent_start', sid: 's', aid: 'old', type: 'tester', tp: '/t/old.jsonl' },
+    { ts: NOW - 5e6, ev: 'agent_start', sid: 's', aid: 'fresh', type: 'tester', tp: '/t/fresh.jsonl' },
+    { ts: NOW - 5e6, ev: 'agent_start', sid: 's', aid: 'nofile', type: 'tester', tp: '/t/none.jsonl' },
+    { ts: NOW - 5e6, ev: 'agent_start', sid: 's', aid: 'notp', type: 'tester' },
+    { ts: NOW - 5e6, ev: 'agent_start', sid: 's', aid: 'done', type: 'tester', tp: '/t/old.jsonl' },
+    { ts: NOW - 1e6, ev: 'agent_stop', sid: 's', aid: 'done', type: 'tester', last: 'Status: completed' },
+  ], NOW)
+  const mt = new Map([['/t/old.jsonl', NOW - 3000e3], ['/t/fresh.jsonl', NOW - 60e3]])
+  const marked = markStuck(tasks, NOW, mt, 2700e3)
+  expect(marked.map(t => [t.id, t.status, t.stuck ?? false, t.silentMs ?? null])).toEqual([
+    ['old', 'running', true, 3000e3], ['fresh', 'running', false, 60e3], ['nofile', 'running', false, null],
+    ['notp', 'running', false, null], ['done', 'completed', false, null]])
+  // marks are recomputed, never sticky: the agent wrote again
+  expect(markStuck(marked, NOW, new Map([['/t/old.jsonl', NOW]]), 2700e3)[0]!.stuck).toBeUndefined()
+})
+
+const STUCK_TP = '/home/me/.claude/projects/p/s1/subagents/agent-a9.jsonl'
+const STUCK_LOG = JSON.stringify({ ts: NOW - 4000e3, ev: 'agent_start', sid: 's1', cwd: '/w/demo', aid: 'a9', type: 'tester', tp: STUCK_TP }) + '\n'
+test('the pane and the band mark a stuck agent; it still shows running in its slot', async ($, on) => {
+  engine(on, STUCK_LOG, undefined, undefined, { [STUCK_TP]: { text: '{}', mtimeMs: NOW - 3000e3 } })
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(pane('terminal'))
+  expect((await ui.find({ type: 'Text', text: /STUCK/ }))?.text).toBe('⚠ STUCK')
+  await ui.press({ key: 'tab-tasks' })
+  expect((await ui.find({ type: 'Text', text: /STUCK/ }))?.text).toBe('⚠ STUCK 50m')
+  await ui.unmount()
+  const band = await $.ui.mount({
+    plugin: 'swarm-board', component: 'AbovePrompt', surface: 'terminal',
+    props: { hasSurvey: false, isCollapsed: false, isWorking: true, maxRows: 10, bodyColumns: 100,
+      scroll: { offset: 0, bodyRows: 10 }, view: {} },
+  } as const)
+  expect((await band.find({ type: 'Text', text: /stuck/ }))?.text).toBe('⚠ Tester stuck? silent 50m 00s · tester · 1h 6m')
+  await band.unmount()
 })
 
 // Every coder busy, so 'Fourth slice' waits; 'Wait then run' waited 10s and got Coder 1;
@@ -194,7 +243,7 @@ test('queued tasks show in the pane, the band and the Agent row', async ($, on) 
 // Parity with dashboard/lib.js buildState: same fixture, same tasks in the same order.
 // (JS copies of the dashboard's fixtures; dashboard/test/fixture-copy.test.js keeps them in step.)
 test('build() replays the shared fixture like dashboard/lib.js', async () => {
-  const events = parityLog.split('\n').filter(Boolean).map(l => JSON.parse(l))
+  const events = parityLog.split('\n').filter(Boolean).map((l: string) => JSON.parse(l))
   const { tasks } = build(events, expected.now)
   expect(tasks.map(t => ({ id: t.id, status: t.status, agent: t.agent, waitedMs: t.waitedMs ?? null }))).toEqual(expected.tasks)
   // every interrupted task is closed
@@ -233,6 +282,16 @@ test('other machines: a stale copy (sync stopped) is ignored', async ($, on) => 
   await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount(pane('desktop'))
   expect((await ui.find({ type: 'Text', text: /today/ }))?.text).toContain('today 4 tasks')
+  await ui.unmount()
+})
+
+test('a rotated log (events.1.jsonl): a short current log continues in it, the replay sees both parts', async ($, on) => {
+  const lines = LOG.split('\n').filter(Boolean)
+  engine(on, lines.slice(4).join('\n') + '\n', undefined, lines.slice(0, 4).join('\n') + '\n')
+  await $.session.start({ cwd: '/w/demo', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(pane('desktop'))
+  expect((await ui.find({ type: 'Text', text: /today/ }))?.text).toContain('today 4 tasks')
+  expect((await ui.find({ type: 'Text', text: /Second slice/ }))?.text).toBe('Second slice') // current part, paired with its dispatch
   await ui.unmount()
 })
 
@@ -302,7 +361,7 @@ const quiet = (on: any, log: boolean, cloud = false) => {
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
   on('env.get', (_: unknown, e: any) => ({ value: e.name === 'HOME' ? '/home/me' : cloud && e.name === 'CLAUDE_CODE_REMOTE' ? 'true' : undefined }))
   on('fs.stat', (_: unknown, e: any) => {
-    if (!log || e.path.endsWith('remote-events.jsonl')) throw new Error('ENOENT')
+    if (!log || e.path.endsWith('remote-events.jsonl') || e.path.endsWith('events.1.jsonl')) throw new Error('ENOENT')
     return { value: { size: LOG.length, mtimeMs: 1, kind: 'file', isLink: false } }
   })
   on('fs.read', () => ({ value: LOG }))
@@ -918,8 +977,9 @@ function plates(list: unknown, who: 'assistant' | 'user') {
     const lum = (h: string) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)
       .map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((t, c, i) => t + c * [0.2126, 0.7152, 0.0722][i]!, 0)
     const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05) }
-    for (const { color } of v!.paths as { color: string }[]) {
-      if (!color.startsWith('#')) continue
+    for (const p of v!.paths) {
+      const color = typeof p === 'object' ? p.color : undefined
+      if (typeof color !== 'string' || !color.startsWith('#')) continue
       expect(color).toMatch(/^#[0-9a-f]{6}$/i)
       expect(Math.min(ratio(color, '#ffffff'), ratio(color, '#f3ead8'))).toBeGreaterThanOrEqual(3)
     }

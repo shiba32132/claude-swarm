@@ -49,10 +49,12 @@ const APP = path.join(SWARM, 'app');
 const fwd = (p) => p.split(path.sep).join('/'); // hook commands use / on every platform (Windows node accepts C:/...)
 // On Windows a portable node may be on the user PATH only, which the desktop app can miss: pin the absolute path.
 // Elsewhere keep plain `node` (nvm users switch versions). SWARM_TEST_PLATFORM exists only for tests.
-// Quote a path only when it needs it: Windows runs hooks via `cmd /c`, which strips the first and last quote
-// of a line holding more than two, so `"C:/node.exe" "C:/hook.js"` breaks while the bare form runs.
-const q = (p) => (/[\s"&()^%!;,]/.test(p) ? `"${p}"` : p);
-const NODE = (process.env.SWARM_TEST_PLATFORM || process.platform) === 'win32' ? q(fwd(process.execPath)) : 'node';
+// Quote only the runs of spaces and shell specials inside a path, never the whole path: raw `cmd /c` strips the
+// first and last quote of a line that starts with one, so `"C:/Program Files/node.exe" "D:/my home/hook.js"`
+// breaks. `C:/Program" "Files/node.exe D:/my" "home/hook.js` starts with no quote and reads the same in raw
+// `cmd /c`, `cmd /s /c "..."` and bash. SWARM_TEST_PLATFORM and SWARM_TEST_NODE exist only for tests.
+const q = (p) => p.replace(/[\s&()^;,]+/g, '"$&"');
+const NODE = (process.env.SWARM_TEST_PLATFORM || process.platform) === 'win32' ? q(fwd(process.env.SWARM_TEST_NODE || process.execPath)) : 'node';
 
 // 1) Agents and skills
 fs.mkdirSync(path.join(DEST, 'agents'), { recursive: true });

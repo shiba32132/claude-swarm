@@ -79,7 +79,7 @@ Mỗi worker khởi động "lạnh" và phải đọc lại file, nên số l�
 
 - **Model theo độ khó**: Researcher/Reviewer/Tester/UX chạy Sonnet (`model: "sonnet"`) cho việc đơn giản (review diff nhỏ,
   chạy bộ test có sẵn, tra cứu nhanh), Opus cho việc khó. Coder 1 vẫn là Opus, Coder 2/3 vẫn là Sonnet.
-- **Gợi ý handoff khi session dài**: hook nhắc Lead đề nghị viết handoff (skill `handoff`) rồi tiếp tục ở session mới khi transcript ≥ `SWARM_HANDOFF_KB` (mặc định 600 KB, khoảng 100K token ngữ cảnh) hoặc ≥ `SWARM_HANDOFF_PROMPTS` (mặc định 40) prompt; tối đa 1 lần/15 prompt, tắt bằng `SWARM_HANDOFF=0`.
+- **Gợi ý handoff khi session dài**: hook nhắc Lead viết handoff (skill `handoff`) rồi tiếp tục ở session mới khi transcript ≥ `SWARM_HANDOFF_KB` (mặc định 600 KB, khoảng 100K token ngữ cảnh) hoặc ≥ `SWARM_HANDOFF_PROMPTS` (mặc định 40) prompt; tối đa 1 lần/15 prompt, tắt bằng `SWARM_HANDOFF=0`. Ở mọi môi trường, Lead tự handoff và mở phiên mới ở điểm dừng an toàn (không worker đang chạy, không câu hỏi chờ, không có việc chưa push nếu chưa được phép). Cloud (`CLAUDE_CODE_REMOTE=true`): `create_session`; phiên cũ dừng và chuyển tiếp tin, phiên mới archive phiên cũ khi nhận prompt thật đầu tiên của người dùng; phiên sub tự báo về Lead mới. Local: mở terminal mới chạy `claude "Đọc <path> và làm tiếp"` cùng thư mục; không mở được thì đưa người dùng câu lệnh để dán. Phiên cũ ghi tiến trình `claude` của mình (`~/.claude/swarm/app/old-session.js record`: pid + thời điểm khởi động) vào file handoff; phiên mới, khi nhận prompt thật đầu tiên, đóng đúng tiến trình đó (`close <pid> <start>`, chỉ khi pid, thời điểm khởi động và dòng lệnh có `claude` còn khớp, nên không đóng nhầm tiến trình khác dùng lại pid). Hội thoại cũ vẫn mở lại được bằng `claude --resume`.
 - **Ít lần gọi agent hơn**: `reviewer` chỉ khi bạn yêu cầu hoặc diff lớn/rủi ro (hai `reviewer` cho diff lớn), `tester`
   chỉ khi cần kiểm chứng end-to-end mà Lead không tự kiểm tra nhanh được.
 - **Dùng lại ngữ cảnh**: vòng sửa lỗi gửi lại cho đúng worker cũ bằng SendMessage; chỉ gọi worker mới khi leo thang
@@ -98,7 +98,8 @@ Mỗi worker khởi động "lạnh" và phải đọc lại file, nên số l�
   lock, nhị phân hay xuất dữ liệu (CAD/STEP/STL, JSON/CSV lớn, HTML/bundle đã build) nếu việc không nói về chúng; output
   lệnh dài thì lọc lỗi hoặc ghi ra file rồi đọc phần liên quan.
 - **Read guard**: hook `dashboard/read-guard.js` (PreToolUse, matcher `Read`) từ chối Read cả file lớn hơn
-  `SWARM_READ_MAX_KB` KB (mặc định 256) khi không có `offset`/`limit`, kèm gợi ý dùng Grep rồi Read theo đoạn. Tắt bằng
+  `SWARM_READ_MAX_KB` KB (mặc định 64) khi không có `offset`/`limit`, kèm gợi ý dùng Grep rồi Read theo đoạn (PDF: dùng
+  `pages`). Ảnh (png/jpg/gif/webp/bmp), PDF có `pages` và Read có `allow_large` luôn được cho qua. Tắt bằng
   `SWARM_READ_GUARD=0`, hoặc không cài bằng `node install.js --no-read-guard`. Lỗi bất kỳ thì cho qua.
 
 ## Hàng đợi
@@ -112,6 +113,8 @@ không bao giờ phải xếp hàng. Công suất lấy từ roster (`slots` × 
 - `SWARM_QUEUE_MAX_WAIT_S` (mặc định 1800): chờ quá thời gian này thì task bị từ chối, kèm lý do. Hook PreToolUse
   có timeout 1900 giây nên giá trị bị chặn ở tối đa 1850 giây.
 - `SWARM_QUEUE_POLL_MS` (mặc định 2000): bao lâu kiểm tra lại một lần.
+- `SWARM_STUCK_S` (mặc định 2700): agent đang chạy có transcript im lặng quá thời gian này bị đánh dấu `stuck` trên
+  dashboard và pane. Chỉ để hiển thị: agent vẫn giữ chỗ; dừng nó bằng `TaskStop <agentId>` thì chỗ mới được trả.
 - Chỗ được cấp giữ tối đa 60 giây chờ agent khởi động. Nếu lời gọi Agent bị bước kiểm tra quyền từ chối sau khi đã được
   cấp chỗ, hook `PermissionDenied` ghi `denied` và trả chỗ ngay, task đó không hiện trên bảng.
 - Phiên được resume (`--resume`/`--continue`) là tiến trình mới: agent của tiến trình cũ được tính là đã dừng, không giữ chỗ.
@@ -144,7 +147,7 @@ chỉ ghi url (`--queue-url` không kèm token), còn token đặt làm network 
 - Mỗi máy có id riêng (`~/.claude/swarm/host-id`) và tự báo các tiến trình đã chết của chính nó. Agent của máy khác mà
   không có tin tức gì sẽ hết giữ chỗ sau 2 giờ (biến `SWARM_REMOTE_STALE_MS` của Worker).
 - Một bảng cho mọi máy: `sync.js` (hook tự bật, mỗi máy một tiến trình) cứ 10 giây (`SWARM_SYNC_MS`, tối thiểu 5000)
-  lấy sự kiện của các máy khác (`GET /events`, bỏ sự kiện của chính máy này) vào `~/.claude/swarm/remote-events.jsonl`.
+  lấy sự kiện của các máy khác (`GET /events`, theo thứ tự server nhận nên sự kiện gửi trễ từ máy offline không bị sót; bỏ sự kiện của chính máy này) vào `~/.claude/swarm/remote-events.jsonl`.
   Pane, status line và web dashboard gộp file đó với log cục bộ, nên mọi phiên thấy cùng số agent bận/đang chờ và cùng
   danh sách task. Khi không có gì mới (server không có sự kiện mới, log máy này không đổi) sync giãn nhịp gấp đôi mỗi
   lần, tối đa 60 giây; có hoạt động là quay lại 10 giây. Tiến trình của máy khác chỉ kết thúc khi máy đó báo (`proc_gone`), không kiểm tra pid ở máy này. Bản
@@ -199,7 +202,8 @@ Dùng `HTTPS_PROXY` nếu có. Trên Windows: `%LOCALAPPDATA%\nodejs\node.exe ne
 - Phiên cloud (web/iPhone) chỉ có swarm khi môi trường cloud có setup script chạy `install.js` (xem "Phiên cloud"). Pane Swarm không hiện trên web; dùng log và hàng đợi như bình thường.
 - Hàng đợi chỉ có tác dụng trên từng máy, trừ khi dùng hàng đợi chung (xem "Hàng đợi chung cho mọi máy").
 - Windows: `node install.js` không cần bash và đã chạy trên Windows thật (không quyền admin, Node ở `%LOCALAPPDATA%\nodejs`). Hook
-  được ghi bằng đường dẫn đầy đủ tới `node.exe`, không bọc ngoặc kép (app chạy hook qua `cmd /c`, vốn bỏ mất ngoặc kép).
+  được ghi bằng đường dẫn đầy đủ tới `node.exe`, không bọc cả đường dẫn trong ngoặc kép, chỉ đặt ngoặc kép quanh khoảng trắng
+  (`C:/Program" "Files/nodejs/node.exe`), vì `cmd /c` bỏ mất ngoặc kép đầu và cuối của dòng bắt đầu bằng ngoặc kép.
   App desktop cài pane từ bản sao `~/.claude/swarm/marketplace`; bản đó chỉ đổi khi `install.js` chạy lại (tay hoặc tự cập nhật).
 - Hàng đợi chưa giữ chỗ khi agent đã trả lời xong nhưng task chạy nền (`run_in_background`) của nó vẫn chạy: SubagentStop
   không cho biết task nền thuộc agent nào.

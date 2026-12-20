@@ -1,0 +1,10 @@
+```text
+Goal: tiếp tục nhánh claude/swarm-c-windows-slot: đợi người dùng thử trên Windows và gửi log agent treo, rồi xử lý; tạo PR khi người dùng yêu cầu.
+State: repo /home/user/claude-swarm, branch claude/swarm-c-windows-slot (đã push, sạch: 1f90076 slot Windows + agent stuck, a26b942 tự handoff cloud), PR none, plans /home/user/claude-swarm/thoughts/shared/plans/2026-12-19-windows-slot-liveness.md và /home/user/claude-swarm/thoughts/shared/plans/2026-12-19-auto-handoff-cloud.md, checklist /home/user/claude-swarm/thoughts/shared/qa/2026-12-19-windows-test-checklist.md
+Decisions: hàng đợi KHÔNG BAO GIỜ vượt số agent — sai sót chỉ được giữ slot lâu hơn; win32 lấy PID Claude Code bằng PowerShell -EncodedCommand (chỉ nhận claude.exe/node.exe/bun.exe, cache theo sid, lỗi cache 10 phút); agent treo chỉ đánh dấu "stuck" (SWARM_STUCK_S 2700) + gợi ý TaskStop trong lời từ chối, không tự trả slot; tp (đường dẫn transcript) chỉ ở log local; swarm-board 0.4.7; phiên cloud dài tự handoff + create_session, phiên cũ không archive và chuyển tiếp tin.
+Ruled out: trả slot khi transcript im lặng N phút — có thể vượt số agent (người dùng từ chối); hook PostToolUse làm heartbeat — tốn một node mỗi tool call; chỉ rút STALE_MS — không giải quyết gốc.
+Next step: chờ người dùng chạy checklist trên Windows (làm chung với SolidWorks và SLP, người dùng tự nhớ, không đặt nhắc) và gửi dòng agent_start/agent_stop của agent "chạy nền không làm task"; khi có log → researcher tìm nguyên nhân gốc. Bản cài ~/.claude chưa cập nhật: cần chạy lại install.js để rule/hook mới có hiệu lực.
+Verify: cd /home/user/claude-swarm && npm test && cd plugins/swarm-board && claude plugin test . && claude plugin validate .
+Constraints: trả lời tiếng Việt; hook phải giữ Windows chạy được (node.exe tuyệt đối, quoting cmd /c); không merge (allowMerge false); push lên claude/swarm-c-windows-slot khi xong việc; không tạo PR nếu người dùng chưa yêu cầu.
+Lead: session_013thquJc9P5caD2hAwcsyRh (phiên cha, hiện không hoạt động). Phiên trước: session_013thquGkHy336K2DmDtrfVd. Không có phiên sub đang mở.
+```

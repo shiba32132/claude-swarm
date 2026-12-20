@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'claude/**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: npm test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm test
+
+  # Windows is the main platform: install for real into a fresh profile and run every hook command through cmd and
+  # Git Bash. Covers node from setup-node and from C:\Program Files (quoted path), and a profile path with a space.
+  windows-install:
+    name: Windows install + hooks (node ${{ matrix.node }}, home "${{ matrix.home }}")
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [setup-node, program-files]
+        home: [swarmhome, swarm home]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - if: matrix.node == 'setup-node'
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: install.js into a fresh profile
+        shell: pwsh
+        run: |
+          $node = if ('${{ matrix.node }}' -eq 'program-files') { 'C:\Program Files\nodejs\node.exe' } else { (Get-Command node).Source }
+          if (-not (Test-Path $node)) { throw "node not found: $node" }
+          & $node --version
+          $home2 = Join-Path $env:RUNNER_TEMP '${{ matrix.home }}'
+          New-Item -ItemType Directory -Force $home2 | Out-Null
+          $env:USERPROFILE = $home2; $env:HOME = $home2; $env:SWARM_SKIP_PLUGIN = '1'
+          & $node install.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-Content (Join-Path $home2 '.claude\settings.json')
+          & $node .github/scripts/hook-smoke.js $home2
+          exit $LASTEXITCODE
+
+  swarm-board:
+    name: swarm-board plugin test + validate (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm install -g @anthropic-ai/claude-code
+      - name: claude plugin test
+        working-directory: plugins/swarm-board
+        run: claude plugin test .
+      - name: claude plugin validate
+        working-directory: plugins/swarm-board
+        run: claude plugin validate .

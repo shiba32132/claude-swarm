@@ -7,6 +7,7 @@ const http = require('http');
 const https = require('https');
 const tls = require('tls');
 const crypto = require('crypto');
+const { execFileSync } = require('child_process');
 const core = require('./queue-core');
 
 const HOME = process.env.SWARM_HOME || path.join(os.homedir(), '.claude', 'swarm');
@@ -51,9 +52,14 @@ function append(ev, mirror = true) {
 
 const { baseType, STALE_MS, RESERVE_MS, takeDispatch } = core;
 
-// Read the event log, or only its newest `maxBytes` (starting at the first full line) when given.
-function readEvents(maxBytes = Infinity, file = EVENTS) {
-  let text = '';
+// The log rotates (rotateEvents) into ROTATED_EVENTS; a reader of EVENTS whose tail reaches past the start of
+// the current file continues into the rotated one, so a rotation never hides recent events.
+const ROTATED_EVENTS = path.join(HOME, 'events.1.jsonl');
+const ROTATE_BYTES = 32 * 1024 * 1024; // past this, SessionStart rotates the log
+const STATE_TAIL_BYTES = 8 * 1024 * 1024; // the statusline and the board's /api/state read only this much
+
+// Newest `maxBytes` of a file as text, starting at a full line ('' if missing). `atStart`: no line was cut.
+function readTail(file, maxBytes) {
   try {
     const fd = fs.openSync(file, 'r');
     try {
@@ -62,17 +68,39 @@ function readEvents(maxBytes = Infinity, file = EVENTS) {
       const buf = Buffer.alloc(len);
       let off = 0;
       while (off < len) { const n = fs.readSync(fd, buf, off, len - off, size - len + off); if (!n) break; off += n; }
-      text = buf.toString('utf8', 0, off);
-      if (len < size) text = text.slice(text.indexOf('\n') + 1); // drop the partial first line
+      const text = buf.toString('utf8', 0, off);
+      return len < size ? { text: text.slice(text.indexOf('\n') + 1), size } : { text, size, atStart: true }; // drop the partial first line
     } finally { fs.closeSync(fd); }
-  } catch { return []; }
+  } catch { return { text: '', size: 0, atStart: true }; }
+}
+
+// Read the event log, or only its newest `maxBytes` (starting at the first full line) when given.
+function readEvents(maxBytes = Infinity, file = EVENTS) {
+  const cur = readTail(file, maxBytes);
+  let text = cur.text;
+  if (file === EVENTS && cur.atStart && cur.size < maxBytes) {
+    const old = readTail(ROTATED_EVENTS, maxBytes - cur.size).text;
+    if (old) text = old + (old.endsWith('\n') ? '' : '\n') + text;
+  }
   return parseEvents(text);
 }
 
-// This machine's events plus the fresh copy of every other machine's (deduped: two syncs may both append).
-// Without one, exactly readEvents().
-function allEvents(now = Date.now()) {
-  const local = readEvents();
+// Move a log over ROTATE_BYTES to ROTATED_EVENTS (replacing the previous one). Call it under the queue lock,
+// so two sessions never rotate twice in a row. Appenders open the path each time, so they continue in a new
+// file. Returns true if it rotated; any error leaves the log as it is.
+const needsRotation = (limit = ROTATE_BYTES) => { try { return fs.statSync(EVENTS).size > limit; } catch { return false; } };
+function rotateEvents(limit = ROTATE_BYTES) {
+  try {
+    if (!needsRotation(limit)) return false;
+    fs.renameSync(EVENTS, ROTATED_EVENTS);
+    return true;
+  } catch { return false; }
+}
+
+// This machine's events (only the newest `maxBytes` when given) plus the fresh copy of every other machine's
+// (deduped: two syncs may both append). Without one, exactly readEvents(maxBytes).
+function allEvents(now = Date.now(), maxBytes = Infinity) {
+  const local = readEvents(maxBytes);
   let remote = [];
   try { if (now - fs.statSync(REMOTE_EVENTS).mtimeMs <= REMOTE_FRESH_MS) remote = readEvents(4 * 1024 * 1024, REMOTE_EVENTS); } catch { /* none */ }
   return mergeEvents(local, remote);
@@ -149,6 +177,65 @@ function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 }
 const memoAlive = () => { const m = new Map(); return (pid) => { if (!m.has(pid)) m.set(pid, pidAlive(pid)); return m.get(pid); }; };
+
+// The Claude Code process that runs a hook or a Bash tool command. Claude Code starts those via a shell, and the
+// shell does not exec the command, so process.ppid is that short-lived shell: walk up to the first non-shell.
+const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'mksh', 'ash', 'busybox', 'fish', 'env']);
+function parentOf(pid) {
+  if (process.platform === 'linux') {
+    const st = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const close = st.lastIndexOf(')'); // comm may contain spaces/parens
+    return { ppid: Number(st.slice(close + 2).split(' ')[1]), comm: st.slice(st.indexOf('(') + 1, close) };
+  }
+  const [ppid, ...comm] = execFileSync('ps', ['-o', 'ppid=,comm=', '-p', String(pid)], { encoding: 'utf8' }).trim().split(/\s+/);
+  return { ppid: Number(ppid), comm: comm.join(' ') };
+}
+// One PowerShell call by absolute path (a bare `powershell.exe` only if that path is missing). The script goes in
+// base64 (UTF-16LE, as -EncodedCommand wants), so no cmd/PowerShell quoting applies. Throws on failure.
+function runPowerShell(script, run = execFileSync) {
+  const args = ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')];
+  const opts = { encoding: 'utf8', windowsHide: true, timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] };
+  const exe = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  try { return String(run(exe, args, opts)); } catch (e) { if (e && e.code === 'ENOENT') return String(run('powershell.exe', args, opts)); throw e; }
+}
+// Windows has no ps: one PowerShell call walks Win32_Process up from `start` past the shells Claude Code may run
+// hooks through, to Claude Code itself. Anything else on the way (a shim, a launcher) may exit early, and a cached
+// dead pid would free slots of live agents: unknown instead.
+const WIN_SHELLS = ['cmd.exe', 'bash.exe', 'sh.exe', 'powershell.exe', 'pwsh.exe'];
+const WIN_CLAUDE = ['claude.exe', 'node.exe', 'bun.exe'];
+const psList = (a) => `@(${a.map((n) => `'${n}'`).join(', ')})`;
+const winScript = (start) => `$p = ${Number(start) || 0}; $shells = ${psList(WIN_SHELLS)}; $claude = ${psList(WIN_CLAUDE)}
+for ($i = 0; $i -lt 8 -and $p -gt 0; $i++) {
+  $w = Get-CimInstance Win32_Process -Filter "ProcessId = $p"
+  if (-not $w) { break }
+  $n = $w.Name.ToLower()
+  if ($claude -contains $n) { $p; break }
+  if ($shells -notcontains $n) { break }
+  $p = $w.ParentProcessId
+}`;
+function winClaudePid(start, run) {
+  try {
+    const pid = Number(runPowerShell(winScript(start), run).trim());
+    return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+  } catch { return undefined; } // no PowerShell, timeout, access denied
+}
+// undefined when unknown (walk failed, no non-shell ancestor): readers treat unknown as alive (the slot stays held).
+function findClaudePid(parent = parentOf, platform = process.platform, start = process.ppid, run = execFileSync) {
+  if (platform === 'win32') return winClaudePid(start, run);
+  try {
+    let pid = start;
+    for (let i = 0; i < 8 && pid > 1; i++) {
+      const { ppid, comm } = parent(pid);
+      if (!SHELLS.has(path.basename(comm).replace(/^-/, ''))) return pid;
+      pid = ppid;
+    }
+  } catch { /* unknown */ }
+  return undefined;
+}
+
+// Seconds of transcript silence after which the board marks a running agent stuck (display only).
+const stuckMs = () => { const s = Number(process.env.SWARM_STUCK_S); return (s > 0 ? s : 2700) * 1000; };
+const mtimeOf = (p) => { try { return fs.statSync(p).mtimeMs; } catch { return null; } };
 
 // Busy count and still-waiting queue entries for one role, from the event log.
 function queueState(type, events = readEvents(QUEUE_TAIL_BYTES), now = Date.now()) {
@@ -242,39 +329,51 @@ function remoteRequest(cfg, method, p, body, timeoutMs = remoteTimeoutMs()) {
 
 // Replay the event log into { agents, tasks }. Deterministic given (events, now, roster, opts): task ids are
 // lead `${sid}:${ts}`, worker = agent id, queued `q:<tuid>`, so the pane can replay the same fixture.
-// opts.alive(pid) (default: process liveness) and opts.maxWaitMs (default: maxWaitMs()) are the only
-// inputs from the environment. opts.sid: the viewer's session, whose model the Lead row shows (none without).
+// opts.alive(pid) (default: process liveness), opts.maxWaitMs (default: maxWaitMs()), opts.mtime(path) and
+// opts.stuckMs (default: stuckMs()) are the only inputs from the environment. opts.sid: the viewer's session, whose model the Lead row shows (none without).
 // Events with a `host` come from another machine (allEvents): their pids mean nothing here, they end by the
 // shared queue's proc_gone {host, pids} instead.
-function buildState(events = allEvents(), now = Date.now(), R = roster(), opts = {}) {
+function buildState(events = allEvents(Date.now(), STATE_TAIL_BYTES), now = Date.now(), R = roster(), opts = {}) {
   const alive = opts.alive || memoAlive();
   const maxWait = opts.maxWaitMs ?? maxWaitMs();
-  const tasks = [];
+  let tasks = [];
   const byAgentId = new Map();
   const leadOpen = new Map(); // sid -> task
   const dispatchQ = new Map(); // sid|type -> [dispatch]
-  const slotHolders = new Map(); // slot name -> [agent id]
+  const runningOn = new Map(); // slot name -> running agents on it
+  const waitersOf = new Map(); // sid -> Set of its queued tasks (may hold ones that left the queue)
+  const openOf = new Map(); // sid -> Set of its tasks since its last session_end
+  const removed = new Set(); // queued rows replaced by their dispatch
+  const slotted = new Set(); // worker tasks counted in runningOn
   const queuedByTuid = new Map(); // tuid -> queued task
   const lastTsOfCpid = new Map(); // Claude Code pid -> ts of its newest event
   const lastSeen = new Map(); // slot -> ts
   const lastModel = new Map(); // type -> model
   const goneAt = new Map(); // `${host}:${pid}` -> ts of its last proc_gone
 
-  const slotFor = (type, aid) => {
+  const count = (s) => runningOn.get(s) || 0;
+  const slotFor = (type) => {
     const r = R.find((x) => x.type === type);
     const slots = r ? r.slots : [type];
     const cap = r ? r.capacity || 1 : 1;
-    const runningOn = (s) => (slotHolders.get(s) || []).filter((a) => byAgentId.get(a)?.status === 'running').length;
     // first slot with room; all full: stack on the least loaded one
-    let s = slots.find((x) => runningOn(x) < cap);
-    if (!s) s = slots.reduce((a, b) => (runningOn(b) < runningOn(a) ? b : a));
-    slotHolders.set(s, [...(slotHolders.get(s) || []), aid]);
+    let s = slots.find((x) => count(x) < cap);
+    if (!s) s = slots.reduce((a, b) => (count(b) < count(a) ? b : a));
     return s;
   };
+  // Every status change of a slotted worker goes through here, so runningOn stays exact.
+  const setStatus = (t, status) => {
+    if (slotted.has(t) && t.status === 'running') runningOn.set(t.agent, count(t.agent) - 1);
+    if (slotted.has(t) && status === 'running') runningOn.set(t.agent, count(t.agent) + 1);
+    t.status = status;
+  };
+  const track = (map, sid, t) => { if (!map.has(sid)) map.set(sid, new Set()); map.get(sid).add(t); };
+  const addTask = (t) => { tasks.push(t); track(openOf, t.sid, t); };
 
   // A new turn of a sid cannot start while its PreToolUse still blocks: that waiter was cancelled (Esc).
   const cancelWaiters = (e) => {
-    for (const t of tasks) if (t.status === 'queued' && t.sid === e.sid) { t.status = 'interrupted'; t.end = e.ts; }
+    for (const t of waitersOf.get(e.sid) || []) if (t.status === 'queued') { t.status = 'interrupted'; t.end = e.ts; }
+    waitersOf.delete(e.sid);
   };
 
   for (const e of events) {
@@ -286,7 +385,7 @@ function buildState(events = allEvents(), now = Date.now(), R = roster(), opts =
         status: 'running', start: e.ts, end: null, sid: e.sid, cwd: e.cwd, requestedBy: e.user || 'you', cpid: e.cpid, host: e.host };
       const prev = leadOpen.get(e.sid);
       if (prev && prev.status === 'running') { prev.status = 'interrupted'; prev.end = e.ts; }
-      leadOpen.set(e.sid, t); tasks.push(t); lastSeen.set('Lead', e.ts);
+      leadOpen.set(e.sid, t); addTask(t); lastSeen.set('Lead', e.ts);
     } else if (e.ev === 'lead_stop') {
       cancelWaiters(e);
       const t = leadOpen.get(e.sid);
@@ -300,7 +399,7 @@ function buildState(events = allEvents(), now = Date.now(), R = roster(), opts =
       const t = { id: `q:${e.tuid}`, kind: 'worker', type: e.type, agent: '', desc: e.desc || e.type,
         status: 'queued', start: e.ts, end: null, sid: e.sid, cwd: e.cwd, requestedBy: 'Lead', background: e.bg,
         queuedAt: e.ts, pid: e.pid, cpid: e.cpid, host: e.host };
-      queuedByTuid.set(e.tuid, t); tasks.push(t);
+      queuedByTuid.set(e.tuid, t); addTask(t); track(waitersOf, e.sid, t);
     } else if (e.ev === 'queue_timeout') {
       const t = e.tuid ? queuedByTuid.get(e.tuid) : undefined;
       if (t && t.status === 'queued') {
@@ -308,7 +407,7 @@ function buildState(events = allEvents(), now = Date.now(), R = roster(), opts =
       }
     } else if (e.ev === 'dispatch') {
       const q = e.tuid ? queuedByTuid.get(e.tuid) : undefined;
-      if (q && q.status === 'queued') { tasks.splice(tasks.indexOf(q), 1); e.waitedMs = e.ts - q.queuedAt; }
+      if (q && q.status === 'queued') { removed.add(q); e.waitedMs = e.ts - q.queuedAt; }
       const k = `${e.sid}|${e.type}`;
       if (!dispatchQ.has(k)) dispatchQ.set(k, []);
       dispatchQ.get(k).push(e);
@@ -317,25 +416,30 @@ function buildState(events = allEvents(), now = Date.now(), R = roster(), opts =
       if (dispatchQ.has(k)) dispatchQ.set(k, dispatchQ.get(k).filter((d) => d.tuid !== e.tuid));
     } else if (e.ev === 'agent_start') {
       const prev = byAgentId.get(e.aid);
-      if (prev) { Object.assign(prev, { status: 'running', end: null }); lastSeen.set(prev.agent, e.ts); continue; } // resumed via SendMessage: same task (agent_stop cost is cumulative)
+      if (prev) { setStatus(prev, 'running'); prev.end = null; track(openOf, prev.sid, prev); lastSeen.set(prev.agent, e.ts); continue; } // resumed via SendMessage: same task (agent_stop cost is cumulative)
       const d = takeDispatch(dispatchQ.get(`${e.sid}|${e.type}`), e.ts);
       const t = { id: e.aid, kind: 'worker', type: e.type, desc: d ? d.desc : e.type, brief: d && d.brief,
         status: 'running', start: e.ts, end: null, sid: e.sid, cwd: e.cwd, requestedBy: 'Lead', background: d && d.bg,
         cpid: e.cpid || (d && d.cpid), host: e.host };
       if (d && d.waitedMs != null) t.waitedMs = d.waitedMs;
-      t.agent = slotFor(e.type, e.aid);
-      byAgentId.set(e.aid, t); tasks.push(t); lastSeen.set(t.agent, e.ts);
+      if (e.tp) t.tp = e.tp;
+      t.agent = slotFor(e.type);
+      slotted.add(t); runningOn.set(t.agent, count(t.agent) + 1);
+      byAgentId.set(e.aid, t); addTask(t); lastSeen.set(t.agent, e.ts);
     } else if (e.ev === 'agent_stop') {
       const t = byAgentId.get(e.aid);
       if (t) {
-        Object.assign(t, { status: workerStatus(e.last), end: e.ts, cost: e.cost, tokens: e.tokens, model: e.model, result: e.last });
+        setStatus(t, workerStatus(e.last));
+        Object.assign(t, { end: e.ts, cost: e.cost, tokens: e.tokens, model: e.model, result: e.last });
         if (e.model) lastModel.set(t.type, e.model);
         lastSeen.set(t.agent, e.ts);
       }
     } else if (e.ev === 'session_end') {
-      for (const t of tasks) if (t.sid === e.sid && (t.status === 'running' || t.status === 'queued')) { t.status = 'interrupted'; t.end = e.ts; }
+      for (const t of openOf.get(e.sid) || []) if (t.status === 'running' || t.status === 'queued') { setStatus(t, 'interrupted'); t.end = e.ts; }
+      openOf.delete(e.sid);
     }
   }
+  if (removed.size) tasks = tasks.filter((t) => !removed.has(t));
   // best guess for when a crashed process stopped: the newest event its Claude Code process wrote
   const diedAt = (t) => Math.max(t.start, lastTsOfCpid.get(t.cpid) || 0);
   // when process `pid` of task t ended, or 0 while it runs (another machine's: as its proc_gone says)
@@ -353,38 +457,47 @@ function buildState(events = allEvents(), now = Date.now(), R = roster(), opts =
     else if (t.status === 'queued' && now - t.start > maxWait + RESERVE_MS) { t.status = 'interrupted'; t.end = t.start + maxWait + RESERVE_MS; }
     else if (t.status === 'queued' && deadAt(t, t.pid)) { t.end = deadAt(t, t.pid); t.status = 'interrupted'; }
   }
-  const queuedOf = (type) => tasks.filter((t) => t.status === 'queued' && t.type === type).length;
+  // Display only: an agent whose transcript has been silent for stuckMs is marked stuck; it keeps its slot and its
+  // status (only TaskStop / its end frees the slot). No transcript (or no tp): silence unknown, never stuck.
+  const mtime = opts.mtime || mtimeOf, stuckAfter = opts.stuckMs ?? stuckMs();
+  for (const t of tasks) {
+    if (t.status !== 'running' || !t.tp) continue;
+    const m = mtime(t.tp);
+    if (m == null) continue;
+    t.silentMs = Math.max(0, now - m);
+    if (t.silentMs >= stuckAfter) t.stuck = true;
+  }
+  const queued = new Map(); // type -> waiting tasks
+  const byAgent = new Map(); // agent name -> its tasks, in first-seen order
+  for (const t of tasks) {
+    if (t.status === 'queued') queued.set(t.type, (queued.get(t.type) || 0) + 1);
+    if (!t.agent) continue;
+    if (!byAgent.has(t.agent)) byAgent.set(t.agent, []);
+    byAgent.get(t.agent).push(t);
+  }
+  const row = (name, type, mine, extra) => {
+    const running = mine.filter((t) => t.status === 'running');
+    return { name, type, icon: extra.icon, color: extra.color, status: running.length ? 'busy' : 'idle',
+      active: running.length, capacity: extra.capacity, queued: extra.queued,
+      current: running.map((t) => t.desc), model: lastModel.get(type) || null,
+      tasks: mine.length, cost: mine.reduce((a, t) => a + (t.cost || 0), 0), lastUpdated: lastSeen.get(name) || null };
+  };
 
   const agents = [];
   for (const r of R) {
     for (const name of r.slots) {
-      const mine = tasks.filter((t) => t.agent === name);
-      const running = mine.filter((t) => t.status === 'running');
-      agents.push({
-        name, type: r.type, icon: r.icon, color: r.color,
-        status: running.length ? 'busy' : 'idle',
-        active: running.length, capacity: r.capacity, queued: queuedOf(r.type),
-        current: running.map((t) => t.desc),
-        model: lastModel.get(r.type) || null,
-        tasks: mine.length, cost: mine.reduce((a, t) => a + (t.cost || 0), 0),
-        lastUpdated: lastSeen.get(name) || null,
-      });
+      agents.push(row(name, r.type, byAgent.get(name) || [], { icon: r.icon, color: r.color, capacity: r.capacity, queued: queued.get(r.type) || 0 }));
     }
   }
   // Unknown subagent types (built-ins like Explore) get their own row when used.
-  for (const t of tasks) {
-    if (t.agent && !agents.some((a) => a.name === t.agent)) {
-      const mine = tasks.filter((x) => x.agent === t.agent);
-      const running = mine.filter((x) => x.status === 'running');
-      agents.push({ name: t.agent, type: t.type, icon: '•', color: '#71717a', status: running.length ? 'busy' : 'idle',
-        active: running.length, capacity: 1, queued: 0, current: running.map((x) => x.desc), model: lastModel.get(t.type) || null,
-        tasks: mine.length, cost: mine.reduce((a, x) => a + (x.cost || 0), 0), lastUpdated: lastSeen.get(t.agent) || null });
-    }
+  const known = new Set(agents.map((a) => a.name));
+  for (const [name, mine] of byAgent) {
+    if (!known.has(name)) agents.push(row(name, mine[0].type, mine, { icon: '•', color: '#71717a', capacity: 1, queued: 0 }));
   }
   tasks.sort((a, b) => b.start - a.start);
   return { agents, tasks, now };
 }
 
-module.exports = { HOME, EVENTS, REMOTE_EVENTS, STATE_DIR, append, outbox, readEvents, allEvents, mergeEvents, parseEvents, usageFromTranscript, buildState, readJson,
-  roster, baseType, capacityOf, queueState, maxWaitMs, pidAlive, RESERVE_MS, QUEUE_TAIL_BYTES, DEFAULT_ROSTER,
+module.exports = { HOME, EVENTS, ROTATED_EVENTS, ROTATE_BYTES, STATE_TAIL_BYTES, rotateEvents, needsRotation, REMOTE_EVENTS, STATE_DIR, append, outbox, readEvents, allEvents, mergeEvents, parseEvents, usageFromTranscript, buildState, readJson,
+  roster, baseType, capacityOf, queueState, maxWaitMs, pidAlive, parentOf, findClaudePid, runPowerShell, RESERVE_MS, QUEUE_TAIL_BYTES, DEFAULT_ROSTER,
   remoteConfig, hostId, remoteRequest, proxyFor };

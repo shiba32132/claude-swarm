@@ -11,8 +11,12 @@ function memStore() {
   const rows = [];
   return {
     rows,
-    add: (evs) => { for (const e of evs) rows.push({ ...e }); },
-    since: (ts) => rows.filter((e) => e.ts >= ts).sort((a, b) => a.ts - b.ts),
+    add: (evs) => { for (const e of evs) rows.push({ ...e, _id: (rows.seq = (rows.seq || 0) + 1) }); },
+    since: (ts) => rows.filter((e) => e.ts >= ts).sort((a, b) => a.ts - b.ts).map(({ _id, ...e }) => e),
+    after: (id, from, limit) => {
+      const evs = rows.filter((e) => e._id > id && e.ts >= from).slice(0, limit);
+      return { events: evs.map(({ _id, ...e }) => e), cursor: evs.length ? evs[evs.length - 1]._id : (rows.length ? Math.min(id, Math.max(...rows.map((e) => e._id))) : id) };
+    },
     prune: (before) => { for (let i = rows.length - 1; i >= 0; i--) if (rows[i].ts < before) rows.splice(i, 1); },
   };
 }
@@ -145,9 +149,28 @@ test('events: server time orders events, late ones keep theirs; GET since; bad i
   assert.deepEqual(store.rows.map((e) => e.ev), ['lead_start']);
 });
 
+test('events: GET after=<cursor> returns a late event (old ts) that since=<ts> misses; from bounds ts; cursor holds', async () => {
+  const { call, clock } = await setup();
+  const t = clock.t;
+  await call('POST', '/events', { events: [{ ev: 'lead_start', sid: 'a', host: 'A' }] });
+  const first = await call('GET', '/events?after=0');
+  assert.deepEqual(first.body.events.map((e) => e.sid), ['a']);
+  const cur = first.body.cursor;
+  clock.t += 60e3;
+  await call('POST', '/events', { events: [{ ev: 'lead_start', sid: 'now', host: 'A' }] });
+  const sinceTs = (await call('GET', `/events?since=${t - 1}`)).body.events.at(-1).ts;
+  // host B comes back online and sends its spool: kept with B's old time, before what A already pulled
+  await call('POST', '/events', { events: [{ ts: t + 1000, ev: 'agent_stop', sid: 'late', host: 'B', late: true }] });
+  assert.deepEqual((await call('GET', `/events?since=${sinceTs}`)).body.events, [], 'by ts the late event is lost');
+  const next = await call('GET', `/events?after=${cur}`);
+  assert.deepEqual(next.body.events.map((e) => e.sid), ['now', 'late']);
+  assert.deepEqual((await call('GET', `/events?after=${next.body.cursor}`)).body, { events: [], cursor: next.body.cursor });
+  assert.deepEqual((await call('GET', `/events?after=0&from=${t + 2000}`)).body.events.map((e) => e.sid), ['now']);
+});
+
 let sqlite = null;
 try { sqlite = require('node:sqlite'); } catch { /* Node < 22.5: skip */ }
-test('sqlStore over SQLite (as in the Durable Object): add, since in ts order, prune', { skip: !sqlite }, async () => {
+test('sqlStore over SQLite (as in the Durable Object): add, since in ts order, after in arrival order, prune', { skip: !sqlite }, async () => {
   const { sqlStore } = await load();
   const db = new sqlite.DatabaseSync(':memory:');
   const sql = { exec: (q, ...args) => { const st = db.prepare(q); return /^\s*SELECT/i.test(q) ? { toArray: () => st.all(...args) } : (st.run(...args), { toArray: () => [] }); } };
@@ -155,8 +178,15 @@ test('sqlStore over SQLite (as in the Durable Object): add, since in ts order, p
   sqlStore(sql); // idempotent schema
   s.add([{ ts: 30, ev: 'c' }, { ts: 10, ev: 'a' }, { ts: 20, ev: 'b' }]);
   assert.deepEqual(s.since(15).map((e) => e.ev), ['b', 'c']);
+  assert.deepEqual(s.after(0, 15, 10), { events: [{ ts: 30, ev: 'c' }, { ts: 20, ev: 'b' }], cursor: 3 });
+  assert.deepEqual(s.after(1, 0, 1), { events: [{ ts: 10, ev: 'a' }], cursor: 2 });
+  assert.deepEqual(s.after(0, 25, 10), { events: [{ ts: 30, ev: 'c' }], cursor: 1 });
+  assert.deepEqual(s.after(0, 99, 10), { events: [], cursor: 3 }, 'nothing in the window: the cursor skips to the last id');
   s.prune(25);
   assert.deepEqual(s.since(0).map((e) => e.ev), ['c']);
+  assert.deepEqual(s.after(9, 0, 10).cursor, 1, 'a cursor past the last id comes back lower (store reset)');
+  s.prune(99);
+  assert.deepEqual(s.after(3, 0, 10), { events: [], cursor: 3 }, 'an empty table keeps the cursor');
 });
 
 test('events: a batch over 500 events is refused whole (413), never cut', async () => {

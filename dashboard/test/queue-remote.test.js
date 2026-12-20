@@ -14,7 +14,7 @@ const HOOK = path.join(ROOT, 'dashboard', 'hook.js');
 const TOKEN = 'remote-test-token-9f8e7d';
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(cond, ms = 5000) {
+async function until(cond, ms = 30e3) { // a deadline only: returns as soon as cond holds
   const t0 = Date.now();
   while (!cond()) { if (Date.now() - t0 > ms) throw new Error('timed out'); await delay(25); }
 }
@@ -22,12 +22,17 @@ const deadPid = () => spawnSync(process.execPath, ['-e', '0']).pid;
 const localEvents = (h) => { try { return fs.readFileSync(path.join(h, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
 
 // The Worker (auth + Queue over an in-memory store) served over HTTP, like workers.dev.
-async function startQueue() {
+// legacy: a server from before cursors (GET /events?after= is ignored).
+async function startQueue({ legacy = false } = {}) {
   const w = await import('../../queue-server/worker.js');
   const rows = [];
   const store = {
     add: (evs) => { for (const e of evs) rows.push({ ...e }); },
     since: (ts) => rows.filter((e) => e.ts >= ts).sort((a, b) => a.ts - b.ts),
+    after: (id, from, limit) => {
+      const evs = rows.filter((e) => rows.indexOf(e) + 1 > id && e.ts >= from).slice(0, limit);
+      return { events: evs, cursor: evs.length ? rows.indexOf(evs[evs.length - 1]) + 1 : (rows.length ? Math.min(id, rows.length) : id) };
+    },
     prune: () => {},
   };
   const queue = new w.Queue(store, {});
@@ -37,7 +42,9 @@ async function startQueue() {
     for await (const c of req) body += c;
     const headers = {};
     if (req.headers.authorization) headers.authorization = req.headers.authorization;
-    const r = await w.default.fetch(new Request(`http://q${req.url}`, { method: req.method, headers, body: req.method === 'POST' ? body : undefined }), env);
+    const u = new URL(`http://q${req.url}`);
+    if (legacy) u.searchParams.delete('after');
+    const r = await w.default.fetch(new Request(u, { method: req.method, headers, body: req.method === 'POST' ? body : undefined }), env);
     res.writeHead(r.status, { 'content-type': 'application/json' });
     res.end(await r.text());
   });
@@ -59,10 +66,16 @@ function home(url, { token = TOKEN, host = 'host-A' } = {}) {
   fs.writeFileSync(path.join(h, 'host-id'), host);
   return h;
 }
+// A test that fails while a hook is still queued must not leave it waiting (up to 30 min): its stdio pipes
+// would keep this file's process, and `npm test`, alive.
+const children = new Set();
+test.after(() => children.forEach((c) => c.kill()));
 function runHook(h, input, env = {}) {
   const child = spawn(process.execPath, [HOOK], {
-    env: { ...process.env, SWARM_HOME: h, SWARM_DASH_AUTOSTART: '0', SWARM_SYNC: '0', SWARM_REMOTE_POLL_MS: '100', SWARM_QUEUE_POLL_MS: '100', ...env },
+    // the longest reply wait lib allows (3 s): a loaded runner can be slow to answer even from this process
+    env: { ...process.env, SWARM_HOME: h, SWARM_DASH_AUTOSTART: '0', SWARM_SYNC: '0', SWARM_REMOTE_POLL_MS: '100', SWARM_QUEUE_POLL_MS: '100', SWARM_REMOTE_TIMEOUT_MS: '3000', ...env },
   });
+  children.add(child);
   let out = '';
   child.stdout.on('data', (d) => (out += d));
   const done = new Promise((resolve) => child.on('exit', (code) => resolve({ code, out })));
@@ -142,7 +155,8 @@ test('remote: no reply within the timeout -> local queue decides, error logged l
   const t0 = Date.now();
   try {
     const { code, out } = await runHook(h, agentCall('tf', 'tester'), { SWARM_REMOTE_TIMEOUT_MS: '300' }).done;
-    assert.ok(Date.now() - t0 < 4000, 'never freezes the session');
+    // the hung server never answers: returning at all shows the client timed out; errs[0] below shows it used the 300 ms
+    assert.ok(Date.now() - t0 < 30e3, 'never freezes the session');
     assert.equal(code, 0); assert.equal(out, '');
   } finally { hung.close(); }
   const ev = localEvents(h);
@@ -201,15 +215,17 @@ test('remote: the queue fails mid-wait -> the local queue continues the same wai
   const h = home(q.url);
   q.queue.ingest({ events: [{ ev: 'agent_start', sid: 'other', aid: 'b1', type: 'coder', host: 'host-B' }] });
   fs.writeFileSync(path.join(h, 'events.jsonl'), JSON.stringify({ ts: Date.now(), ev: 'agent_start', sid: 'o', aid: 'l1', type: 'coder' }) + '\n');
-  const t0 = Date.now();
-  const r = runHook(h, agentCall('tm', 'coder'), { SWARM_QUEUE_MAX_WAIT_S: '2' });
+  // 1 s: a request caught by the close ends well before a restarted wait could
+  const r = runHook(h, agentCall('tm', 'coder'), { SWARM_QUEUE_MAX_WAIT_S: '2', SWARM_REMOTE_TIMEOUT_MS: '1000' });
   await until(() => q.rows.some((e) => e.ev === 'queued'));
   await delay(800);
+  const closed = Date.now();
   q.close();
   const { out } = await r.done;
-  const took = Date.now() - t0;
   assert.match(out, /all 1 coder agents are busy/);
-  assert.ok(took < 2800, `the wait did not restart (took ${took} ms)`);
+  // a restarted wait would start after the close and deny 2 s after it at the earliest
+  const end = localEvents(h).find((e) => e.ev === 'queue_timeout');
+  assert.ok(end && end.ts < closed + 2000, `the wait did not restart (denied ${end && end.ts - closed} ms after the close)`);
   assert.equal(localEvents(h).filter((e) => e.ev === 'queued').length, 1);
   assert.equal(localEvents(h).filter((e) => e.ev === 'queue_timeout').length, 1);
 });
@@ -218,8 +234,9 @@ test('remoteRequest: NO_PROXY forms, Proxy-Authorization from the proxy URL, tim
   const saved = { ...process.env };
   const lib = require('../lib');
   try {
-    process.env.HTTPS_PROXY = 'http://127.0.0.1:9';
+    // Windows env names are case-insensitive: delete the lowercase forms before setting HTTPS_PROXY.
     for (const k of ['https_proxy', 'no_proxy']) delete process.env[k];
+    process.env.HTTPS_PROXY = 'http://127.0.0.1:9';
     process.env.NO_PROXY = '*';
     assert.equal(lib.proxyFor('x.workers.dev'), null);
     for (const np of ['workers.dev', '.workers.dev', '*.workers.dev']) {
@@ -320,6 +337,40 @@ test('board: sync.pull pages past this host\'s events and keeps only the others\
     assert.equal(r.since, now - 1);
     await assert.rejects(sync.pull({ url: q.url, token: 'wrong' }, 0, 'me'), /HTTP 401/);
   } finally { q.close(); }
+});
+
+test('board: sync.step copies a late event of another host (spool sent with its old ts); an old server still works', async () => {
+  for (const legacy of [false, true]) {
+    const q = await startQueue({ legacy });
+    const h = home(q.url, { host: 'me' });
+    const prev = process.env.SWARM_HOME;
+    try {
+      const now = Date.now();
+      q.rows.push({ ts: now - 2000, ev: 'lead_start', sid: 'x', host: 'other' });
+      process.env.SWARM_HOME = h;
+      delete require.cache[require.resolve('../lib')]; delete require.cache[require.resolve('../sync')];
+      const sync = require('../sync');
+      const cfg = { url: q.url, token: TOKEN };
+      const st = { fresh: true, since: 0, after: null };
+      assert.equal(await sync.step(cfg, st), 1);
+      assert.equal(st.after, legacy ? null : 1);
+      q.rows.push({ ts: now - 5000, ev: 'agent_stop', sid: 'late', host: 'spooled' }); // arrives now, keeps its old ts
+      assert.equal(await sync.step(cfg, st), legacy ? 0 : 1, legacy ? 'an old server only filters by ts' : 'the late event is copied');
+      if (!legacy) {
+        const copied = fs.readFileSync(path.join(h, 'remote-events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).sid);
+        assert.deepEqual(copied, ['x', 'late']);
+        q.rows.length = 0; q.rows.push({ ts: now, ev: 'lead_start', sid: 'new', host: 'other' }); // store reset: the cursor goes back, the next step pulls afresh
+        assert.equal(await sync.step(cfg, st), 0);
+        assert.equal(st.fresh, true);
+        assert.equal(await sync.step(cfg, st), 1);
+        assert.equal(st.after, 1);
+      }
+    } finally {
+      if (prev === undefined) delete process.env.SWARM_HOME; else process.env.SWARM_HOME = prev;
+      delete require.cache[require.resolve('../lib')]; delete require.cache[require.resolve('../sync')];
+      q.close();
+    }
+  }
 });
 
 test('board: sync waits longer while nothing changes (10 -> 20 -> 40 -> 60 s) and drops back on any change', () => {

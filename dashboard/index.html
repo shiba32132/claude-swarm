@@ -39,7 +39,8 @@
   .badge::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
   .s-idle,.s-completed { color:var(--green); } .s-busy,.s-running,.s-queued { color:var(--amber); }
   .badge.s-queued { border-color:var(--amber); }
-  .s-failed,.s-lost { color:var(--red); } .s-blocked,.s-interrupted { color:var(--violet); }
+  .s-failed,.s-lost,.stuck { color:var(--red); }
+  .stuck { font-size:12px; font-weight:600; margin-left:8px; } .s-blocked,.s-interrupted { color:var(--violet); }
   .desc { max-width:520px; overflow:hidden; text-overflow:ellipsis; }
   .mute { color:var(--mute); } .dimc { color:var(--dim); }
   .cur { color:var(--amber); font-size:12px; margin-left:8px; max-width:260px; overflow:hidden; text-overflow:ellipsis; display:inline-block; vertical-align:bottom; }
@@ -87,6 +88,8 @@ const dur = (ms) => { const s = Math.max(0, Math.round(ms/1000)); if (s < 60) re
 const money = (c) => c == null ? '—' : '$' + (c >= 1 ? c.toFixed(2) : c.toFixed(4));
 const toks = (t) => t ? `${(t.input + t.cacheRead + t.cacheWrite).toLocaleString()} in · ${t.output.toLocaleString()} out` : '—';
 const badge = (s) => `<span class="badge s-${s}">${s}</span>`;
+// display only: the agent still runs and holds its slot until it is stopped (TaskStop)
+const stuckMark = (t) => t.stuck ? `<span class="stuck" title="transcript silent ${dur(t.silentMs)}: stop it (TaskStop ${esc(t.id)}) to free its slot">⚠ stuck ${dur(t.silentMs)}</span>` : '';
 const agentMeta = (name) => state.agents.find((a) => a.name === name) || { icon:'•', color:'#71717a' };
 const avatar = (a) => `<span class="av" style="background:${a.color}">${a.icon}</span>`;
 
@@ -128,7 +131,7 @@ function render() {
     $('tbody').innerHTML = rows.length ? rows.map((a) => `<tr class="click" data-agent="${esc(a.name)}">
       <td><div class="agent">${avatar(a)}${esc(a.name)}</div></td>
       <td class="mute">✳ Claude Code <span class="dot" style="width:6px;height:6px"></span></td>
-      <td>${badge(a.status)}</td>
+      <td>${badge(a.status)}${stuckMark(state.tasks.find((t) => t.stuck && t.agent === a.name) || {})}</td>
       <td class="num" style="text-align:left"><span class="dimc">${a.active}</span> / <b>${a.capacity}</b>${a.queued ? ` <span class="s-queued" title="calls waiting for a free ${esc(a.type)} agent">+${a.queued} waiting</span>` : ''}</td>
       <td>${esc(modelName(a.model))}${a.current.length ? `<span class="cur" title="${esc(a.current.join('\n'))}">${esc(a.current[0])}</span>` : ''}</td>
       <td class="num">${a.tasks}</td><td class="num">${money(a.cost)}</td>
@@ -137,15 +140,15 @@ function render() {
     document.querySelectorAll('[data-agent]').forEach((tr) => tr.onclick = () => { tab = 'tasks'; $('q').value = tr.dataset.agent; syncTabs(); render(); });
     return;
   }
-  setStatusOptions(['queued','running','completed','failed','blocked','interrupted','lost']);
+  setStatusOptions(['queued','running','stuck','completed','failed','blocked','interrupted','lost']);
   const st = $('status').value;
-  const rows = state.tasks.filter((t) => (!st || t.status === st) && (!q || `${t.desc} ${t.agent} ${t.type} ${t.cwd}`.toLowerCase().includes(q)));
+  const rows = state.tasks.filter((t) => (!st || t.status === st || (st === 'stuck' && t.stuck)) && (!q || `${t.desc} ${t.agent} ${t.type} ${t.cwd}`.toLowerCase().includes(q)));
   const pages = Math.max(1, Math.ceil(rows.length / PAGE)); page = Math.min(page, pages - 1);
   const slice = rows.slice(page * PAGE, page * PAGE + PAGE);
   $('thead').innerHTML = '<tr><th>Description</th><th>Status</th><th class="num">Cost</th><th>Model</th><th>Agent</th><th>Requested by</th><th>Project</th><th class="num">Elapsed</th><th>Started</th></tr>';
   $('tbody').innerHTML = slice.length ? slice.map((t) => { const a = agentMeta(t.agent); return `<tr class="click" data-task="${esc(t.id)}">
       <td class="desc" title="${esc(t.desc)}">${esc((t.desc || '').split('\n')[0])}</td>
-      <td>${badge(t.status)}</td><td class="num">${money(t.cost)}</td>
+      <td>${badge(t.status)}${stuckMark(t)}</td><td class="num">${money(t.cost)}</td>
       <td>${esc(modelName(t.model))}</td>
       <td><div class="agent">${avatar(a)}${esc(t.agent)}</div></td>
       <td class="mute">${esc(t.requestedBy || '—')}</td>
@@ -163,7 +166,7 @@ function renderDrawer() {
   if (!t) { $('drawer').classList.remove('open'); return; }
   $('drawer').classList.add('open');
   $('drawerBody').innerHTML = `<h2>${esc(t.desc)}</h2>
-    <dl><dt>Status</dt><dd>${badge(t.status)}</dd><dt>Agent</dt><dd>${esc(t.agent)} <span class="dimc">(${esc(t.type)})</span></dd>
+    <dl><dt>Status</dt><dd>${badge(t.status)}${stuckMark(t)}</dd><dt>Agent</dt><dd>${esc(t.agent)} <span class="dimc">(${esc(t.type)})</span></dd>
     <dt>Requested by</dt><dd>${esc(t.requestedBy)}</dd><dt>Model</dt><dd>${esc(modelName(t.model))}</dd>
     <dt>Cost</dt><dd>${money(t.cost)}</dd><dt>Tokens</dt><dd>${toks(t.tokens)}</dd>
     <dt>Elapsed</dt><dd>${dur((t.end || Date.now()) - t.start)}</dd><dt>Started</dt><dd>${new Date(t.start).toLocaleString()}</dd>

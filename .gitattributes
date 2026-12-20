@@ -1,0 +1,2 @@
+# Test fixtures are compared byte for byte: keep LF on Windows checkouts too.
+dashboard/test/fixtures/** text eol=lf

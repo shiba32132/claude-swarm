@@ -14,6 +14,7 @@ const HOOK = path.join(ROOT, 'dashboard', 'lead-reminder.js');
 function run(stdin, env = {}) {
   const env0 = { ...process.env, SWARM_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-rem-')) };
   delete env0.SWARM_LEAD_REMINDER;
+  delete env0.CLAUDE_CODE_REMOTE;
   return spawnSync(process.execPath, [HOOK], { input: stdin, env: { ...env0, ...env }, encoding: 'utf8' });
 }
 const prompt = JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's', prompt: 'fix the bug' });
@@ -103,6 +104,19 @@ test('long session: suggests a handoff once per 15 prompts; off when small, disa
   assert.ok(!has(run(P(small), env2)));
 });
 
+test('long session: cloud and local both say to hand off and start the new session itself', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-rem-'));
+  const big = path.join(home, 'big.jsonl');
+  fs.writeFileSync(big, 'x'.repeat(2048));
+  const P = JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 'c', prompt: 'x', transcript_path: big });
+  const mk = () => ({ SWARM_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-rem-')), SWARM_HANDOFF_KB: '1' });
+  for (const remote of ['true', 'false']) {
+    const t = context(run(P, { ...mk(), CLAUDE_CODE_REMOTE: remote }));
+    assert.match(t, /hand off and start the new session yourself/);
+    assert.doesNotMatch(t, /offer the user/);
+  }
+});
+
 function install(home, ...args) {
   const r = spawnSync(process.execPath, [path.join(ROOT, 'install.js'), ...args], { env: { ...process.env, ...install.env, HOME: home, USERPROFILE: home, SWARM_SKIP_PLUGIN: '1' }, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
@@ -180,6 +194,38 @@ test('install.js on win32 pins the absolute node path, unquoted (cmd /c strips q
     assert.equal(s.hooks.UserPromptSubmit.flatMap((g) => g.hooks).length, 2);
   } finally { install.env = {}; }
 });
+
+for (const [nodeSub, homeSub] of [['Program Files (x86)', 'my home'], ['Program Files (x86)', 'home'], ['nodejs', 'my home']]) {
+  test(`install.js on win32, node under "${nodeSub}", profile "${homeSub}": no leading quote, runs in a shell`, { skip: process.platform === 'win32' }, () => {
+    // Raw `cmd /c` strips the first and last quote of a line that starts with one: quote only the spaces.
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-inst-'));
+    const home = path.join(base, homeSub);
+    const nodeDir = path.join(base, nodeSub, 'bin');
+    fs.mkdirSync(home);
+    fs.mkdirSync(nodeDir, { recursive: true });
+    const node = path.join(nodeDir, 'node');
+    fs.symlinkSync(process.execPath, node);
+    install.env = { SWARM_TEST_PLATFORM: 'win32', SWARM_TEST_NODE: node };
+    try {
+      const s = install(home);
+      const mine = Object.values(s.hooks).flatMap((g) => g.flatMap((x) => x.hooks.map((h) => h.command))).filter((c) => /swarm\/app\//.test(c));
+      assert.equal(mine.length, 11);
+      const b = base.split(path.sep).join('/');
+      const esc = (t) => t.replace(/[.()]/g, '\\$&');
+      const nodeQ = esc(nodeSub === 'nodejs' ? 'nodejs' : 'Program" "Files" ("x86")"');
+      const homeQ = homeSub === 'home' ? 'home' : 'my" "home';
+      for (const c of mine) {
+        assert.ok(!c.startsWith('"'), c);
+        assert.match(c, new RegExp(`^${esc(b)}/${nodeQ}/bin/node ${esc(b)}/${homeQ}/\\.claude/swarm/app/[a-z-]+\\.js$`), c);
+      }
+      // The shell reads it back as two words, the node binary and the script (Git Bash on Windows does the same).
+      const reminder = mine.find((c) => c.endsWith('/lead-reminder.js'));
+      const r = spawnSync('/bin/sh', ['-c', reminder], { input: '{}', env: { ...process.env, HOME: home, USERPROFILE: home, SWARM_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-h-')) }, encoding: 'utf8' });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stderr, '');
+    } finally { install.env = {}; }
+  });
+}
 
 test('install.sh wrapper forwards flags to install.js', { skip: process.platform === 'win32' }, () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-inst-'));

@@ -20,10 +20,15 @@ function events(h) {
 }
 const running = (h, type, n) => write(h, ...Array.from({ length: n }, (_, i) => ({ ev: 'agent_start', sid: 'other', aid: `${type}${i}`, type })));
 
+// A test that fails while a hook is still queued must not leave it waiting (up to 30 min): its stdio pipes
+// would keep this file's process, and `npm test`, alive.
+const children = new Set();
+test.after(() => children.forEach((c) => c.kill()));
 function runHook(h, { tuid, type, env = {}, sid = 's1' }) {
   const child = spawn(process.execPath, [HOOK], {
     env: { ...process.env, SWARM_HOME: h, SWARM_DASH_AUTOSTART: '0', SWARM_QUEUE_POLL_MS: '100', ...env },
   });
+  children.add(child);
   let out = '';
   child.stdout.on('data', (d) => (out += d));
   const done = new Promise((resolve) => child.on('exit', (code) => resolve({ code, out })));
@@ -32,7 +37,7 @@ function runHook(h, { tuid, type, env = {}, sid = 's1' }) {
   return { child, done, exited: () => child.exitCode !== null };
 }
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(cond, ms = 3000) {
+async function until(cond, ms = 30e3) { // a deadline only: returns as soon as cond holds
   const t0 = Date.now();
   while (!cond()) { if (Date.now() - t0 > ms) throw new Error('timed out'); await delay(25); }
 }
@@ -41,7 +46,7 @@ test('(a) 3rd coder-lite waits until one of 2 running coder-lites stops', async 
   const h = home();
   running(h, 'coder-lite', 2);
   const r = runHook(h, { tuid: 't3', type: 'claude-swarm:coder-lite' });
-  await delay(500);
+  await until(() => events(h).some((e) => e.ev === 'queued')); // a node start can take > 500 ms on a Windows runner
   assert.equal(r.exited(), false, 'hook should still be waiting');
   const q = events(h).filter((e) => e.ev === 'queued');
   assert.equal(q.length, 1);
@@ -99,6 +104,7 @@ test('a subagent hand-back prompt does not cancel a queued call of the same sess
   const r = runHook(h, { tuid: 'q1', type: 'coder' });
   await until(() => events(h).some((e) => e.ev === 'queued'));
   const hb = spawn(process.execPath, [HOOK], { env: { ...process.env, SWARM_HOME: h, SWARM_DASH_AUTOSTART: '0' } });
+  children.add(hb);
   hb.stdin.end(JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd: '/w',
     prompt: '<agent-message from="abc">\n[Subagent hand-back] OK' }));
   await new Promise((res) => hb.on('exit', res));
@@ -239,4 +245,21 @@ test('PermissionDenied on an Agent call logs `denied`, which frees the slot its 
   assert.deepEqual(events(h).filter((e) => e.ev === 'denied').map((e) => [e.sid, e.tuid, e.type]), [['s1', 'td', 'claude-swarm:coder']]);
   const lib = require(LIB);
   assert.equal(lib.queueState('coder', lib.parseEvents(fs.readFileSync(eventsFile(h), 'utf8'))).busy, 0);
+});
+
+// No cpid (Windows when the PowerShell walk fails): a silent agent still holds its slot; the deny names it.
+test('no cpid + old transcript: the slot stays held; the deny names the agent and how to stop it', async () => {
+  const h = home();
+  const tp = path.join(h, 'agent-x.jsonl');
+  fs.writeFileSync(tp, '{}\n');
+  const old = (Date.now() - 3600e3) / 1000;
+  fs.utimesSync(tp, old, old);
+  write(h, { ts: Date.now() - 3600e3, ev: 'agent_start', sid: 's1', aid: 'mine', type: 'coder', tp },
+    { ev: 'agent_start', sid: 'other', aid: 'theirs', type: 'coder' });
+  const r = await runHook(h, { tuid: 'tc', type: 'coder', env: { SWARM_QUEUE_MAX_WAIT_S: '1' } }).done;
+  const reason = JSON.parse(r.out).hookSpecificOutput.permissionDecisionReason;
+  assert.equal(events(h).filter((e) => e.ev === 'queued').length, 1);
+  assert.ok(!events(h).some((e) => e.ev === 'dispatch'));
+  assert.match(reason, /mine \(silent 60 min\): if it is stuck, stop it with TaskStop mine, then retry/);
+  assert.match(reason, /theirs \(silent 0 min\): running in another session; ask the user to stop it/);
 });

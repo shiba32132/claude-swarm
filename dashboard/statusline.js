@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Claude Code status line: shows which swarm agents are busy right now.
-// Example: ● Lead  ● Coder 1 · Coder 2  ○ Reviewer 0/2  ○ Tester   $1.24 today
+// Example: ● Lead · Coder 1 · Coder 2  $1.24 today · localhost:7777   (nothing running: ○ swarm idle  $0.00 today · …)
 'use strict';
 const lib = require('./lib');
 

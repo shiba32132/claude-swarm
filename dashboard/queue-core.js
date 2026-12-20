@@ -64,13 +64,14 @@ function queueState(type, events, now, { cap = 0, alive = () => true, maxWaitMs,
     } else if (e.ev === 'agent_stop') running.delete(e.aid);
     else if (e.ev === 'queued' && e.tuid && !seenQueued.has(e.tuid)) { seenQueued.add(e.tuid); queued.push(e); }
   }
-  let busy = 0;
-  for (const e of running.values()) if (!gone(e) && now - e.ts < staleOf(e)) busy++;
+  const holding = [...running.values()].filter((e) => !gone(e) && now - e.ts < staleOf(e));
+  let busy = holding.length;
   for (const list of pending.values()) busy += list.filter((d) => !gone(d) && now - d.ts < RESERVE_MS).length;
   // a later lead_start/lead_stop from the same sid means its blocked call was cancelled (Esc)
   const waiting = queued.filter((q) => !settled.has(q.tuid) && !gone(q) && q.ts >= (lastLead.get(q.sid) || 0)
     && now - q.ts < maxWaitMs && alive(q.pid, q));
-  return { type, busy, cap, waiting };
+  // running: the agents holding slots, so a denied call can name them (a stuck one is only freed by stopping it)
+  return { type, busy, cap, waiting, running: holding.map(({ aid, sid, ts, tp }) => ({ aid, sid, ts, tp })) };
 }
 
 // One admit step for call `ev` ({sid, tuid, type}): 'cancelled' (the user pressed Esc and started a new turn
