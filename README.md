@@ -202,7 +202,8 @@ Dùng `HTTPS_PROXY` nếu có. Trên Windows: `%LOCALAPPDATA%\nodejs\node.exe ne
 - Phiên cloud (web/iPhone) chỉ có swarm khi môi trường cloud có setup script chạy `install.js` (xem "Phiên cloud"). Pane Swarm không hiện trên web; dùng log và hàng đợi như bình thường.
 - Hàng đợi chỉ có tác dụng trên từng máy, trừ khi dùng hàng đợi chung (xem "Hàng đợi chung cho mọi máy").
 - Windows: `node install.js` không cần bash và đã chạy trên Windows thật (không quyền admin, Node ở `%LOCALAPPDATA%\nodejs`). Hook
-  được ghi bằng đường dẫn đầy đủ tới `node.exe`, không bọc ngoặc kép (app chạy hook qua `cmd /c`, vốn bỏ mất ngoặc kép).
+  được ghi bằng đường dẫn đầy đủ tới `node.exe`, không bọc cả đường dẫn trong ngoặc kép, chỉ đặt ngoặc kép quanh khoảng trắng
+  (`C:/Program" "Files/nodejs/node.exe`), vì `cmd /c` bỏ mất ngoặc kép đầu và cuối của dòng bắt đầu bằng ngoặc kép.
   App desktop cài pane từ bản sao `~/.claude/swarm/marketplace`; bản đó chỉ đổi khi `install.js` chạy lại (tay hoặc tự cập nhật).
 - Hàng đợi chưa giữ chỗ khi agent đã trả lời xong nhưng task chạy nền (`run_in_background`) của nó vẫn chạy: SubagentStop
   không cho biết task nền thuộc agent nào.

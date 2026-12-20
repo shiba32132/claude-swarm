@@ -225,8 +225,9 @@ test('remoteRequest: NO_PROXY forms, Proxy-Authorization from the proxy URL, tim
   const saved = { ...process.env };
   const lib = require('../lib');
   try {
-    process.env.HTTPS_PROXY = 'http://127.0.0.1:9';
+    // Windows env names are case-insensitive: delete the lowercase forms before setting HTTPS_PROXY.
     for (const k of ['https_proxy', 'no_proxy']) delete process.env[k];
+    process.env.HTTPS_PROXY = 'http://127.0.0.1:9';
     process.env.NO_PROXY = '*';
     assert.equal(lib.proxyFor('x.workers.dev'), null);
     for (const np of ['workers.dev', '.workers.dev', '*.workers.dev']) {

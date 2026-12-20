@@ -195,6 +195,38 @@ test('install.js on win32 pins the absolute node path, unquoted (cmd /c strips q
   } finally { install.env = {}; }
 });
 
+for (const [nodeSub, homeSub] of [['Program Files (x86)', 'my home'], ['Program Files (x86)', 'home'], ['nodejs', 'my home']]) {
+  test(`install.js on win32, node under "${nodeSub}", profile "${homeSub}": no leading quote, runs in a shell`, { skip: process.platform === 'win32' }, () => {
+    // Raw `cmd /c` strips the first and last quote of a line that starts with one: quote only the spaces.
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-inst-'));
+    const home = path.join(base, homeSub);
+    const nodeDir = path.join(base, nodeSub, 'bin');
+    fs.mkdirSync(home);
+    fs.mkdirSync(nodeDir, { recursive: true });
+    const node = path.join(nodeDir, 'node');
+    fs.symlinkSync(process.execPath, node);
+    install.env = { SWARM_TEST_PLATFORM: 'win32', SWARM_TEST_NODE: node };
+    try {
+      const s = install(home);
+      const mine = Object.values(s.hooks).flatMap((g) => g.flatMap((x) => x.hooks.map((h) => h.command))).filter((c) => /swarm\/app\//.test(c));
+      assert.equal(mine.length, 11);
+      const b = base.split(path.sep).join('/');
+      const esc = (t) => t.replace(/[.()]/g, '\\$&');
+      const nodeQ = esc(nodeSub === 'nodejs' ? 'nodejs' : 'Program" "Files" ("x86")"');
+      const homeQ = homeSub === 'home' ? 'home' : 'my" "home';
+      for (const c of mine) {
+        assert.ok(!c.startsWith('"'), c);
+        assert.match(c, new RegExp(`^${esc(b)}/${nodeQ}/bin/node ${esc(b)}/${homeQ}/\\.claude/swarm/app/[a-z-]+\\.js$`), c);
+      }
+      // The shell reads it back as two words, the node binary and the script (Git Bash on Windows does the same).
+      const reminder = mine.find((c) => c.endsWith('/lead-reminder.js'));
+      const r = spawnSync('/bin/sh', ['-c', reminder], { input: '{}', env: { ...process.env, HOME: home, USERPROFILE: home, SWARM_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-h-')) }, encoding: 'utf8' });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stderr, '');
+    } finally { install.env = {}; }
+  });
+}
+
 test('install.sh wrapper forwards flags to install.js', { skip: process.platform === 'win32' }, () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-inst-'));
   const r = spawnSync('bash', [path.join(ROOT, 'install.sh'), '--no-board'], { env: { ...process.env, HOME: home, SWARM_SKIP_PLUGIN: '1' }, encoding: 'utf8' });
