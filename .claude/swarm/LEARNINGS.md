@@ -50,3 +50,8 @@
 ### Nghỉ → handoff ra file khi cache còn nóng
 - Rule: When the user says they are stepping away, write the handoff to a file only if conversation messages exceed ~40k; give one sentence to paste into a session they open by hand. Below that, say "no handoff needed, continue here".
 - Evidence: 2026-12-20, main 13: a cold-cache turn rewrites the whole ~100k context (~85k is fixed tools/prompt every session pays anyway), so a handoff only saves the message part; writing it after the cache expires pays twice. User approved: "Ừ thêm quy tắc nghỉ đi".
+
+### Vòng sửa–build–đo trong trình duyệt (mô phỏng CAD)
+- Rule: When probing an unknown JS object in a preview/browser (javascript_tool, evaluate), first return only its key names (`Object.keys`, one level), then return only the few numbers needed; never return whole objects or long JSON.
+- Rule: When measuring a simulation in a hidden or background preview pane, jump straight to the step to measure (set state/time directly) instead of waiting for the animation: hidden panes throttle requestAnimationFrame.
+- Evidence: 2026-12-10, session "Biscuit Joiner Accuracy Testing Fixture" (F62-178 sim): repeated blind probes (`F.G.find is not a function`, TypeError, then `Object.values`), ≥ 40 s each, long JSON results, context 180k; "Pane trình duyệt đang ẩn nên animation chạy rất chậm; tôi chuyển sang tua thẳng". The serial edit→build→measure loop gained nothing from workers; Lead did it inline, correctly.
