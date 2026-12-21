@@ -104,6 +104,9 @@ try {
   if (e.code !== 'ENOENT') die(`cannot read ${settingsPath}: ${e.message}`);
 }
 if (DEFAULT_LEAD) { s.agent = 'lead'; s.model = 'opus'; } // Lead always on Opus (the agent file's model does not override the session's)
+// Pin the opus/sonnet aliases (Lead, agent frontmatter, the Agent tool's `model`) to the current models: Claude Code's
+// built-in aliases can lag a release behind.
+s.env = { ...s.env, ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-5-6', ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-5-6' };
 s.hooks = s.hooks || {};
 // Replace our hooks in one event: drop earlier copies of the scripts we manage (keep everything else),
 // then add one group with the commands still wanted. Matches / and \ so re-runs on Windows don't duplicate.

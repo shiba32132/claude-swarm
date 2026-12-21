@@ -187,6 +187,8 @@ test('install.js run twice gives identical settings and installs the files', () 
   assert.equal(read(), first);
   const s = JSON.parse(first);
   assert.equal(s.agent, 'lead');
+  assert.equal(s.env.ANTHROPIC_DEFAULT_OPUS_MODEL, 'claude-opus-5-6');
+  assert.equal(s.env.ANTHROPIC_DEFAULT_SONNET_MODEL, 'claude-sonnet-5-6');
   for (const ev of ['SessionStart', 'Stop', 'SubagentStart', 'SubagentStop', 'SessionEnd']) assert.equal(s.hooks[ev].length, 1, ev);
   assert.deepEqual(s.hooks.PreToolUse.map((g) => g.matcher), ['Agent|Task', 'Read']);
   assert.deepEqual(s.hooks.PermissionDenied.map((g) => g.matcher), ['Agent|Task']); // frees the slot of a denied dispatch

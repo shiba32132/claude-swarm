@@ -2,7 +2,7 @@
 
 Mỗi yêu cầu bạn gõ vào Claude Code đều đi qua **Lead**. Việc nhỏ (hỏi đáp, tra cứu, sửa code nhỏ) Lead tự làm như một
 phiên Claude Code bình thường; việc lớn, tách song song được hoặc rủi ro thì Lead giao cho agent phù hợp (coder, coder-lite,
-researcher, reviewer, tester, ux), kiểm tra lại kết quả rồi báo cho bạn. Bạn không cần gọi skill hay nhắc tên agent. Lead và các vai khó chạy Claude Opus 5.5; code đơn giản chạy Sonnet 5.5 (xem "Model & phân vai").
+researcher, reviewer, tester, ux), kiểm tra lại kết quả rồi báo cho bạn. Bạn không cần gọi skill hay nhắc tên agent. Lead và các vai khó chạy Claude Opus 5.6; code đơn giản chạy Sonnet 5.6 (xem "Model & phân vai").
 
 Bên cạnh khung chat có pane **Swarm** với hai tab, tương tự dashboard agent-swarm:
 - **Agents**: Lead, Coder 1–3 (Coder 1 = `coder`, Coder 2–3 = `coder-lite`), Researcher, Reviewer 1–2, Tester, UX. Mỗi dòng có trạng thái (IDLE/BUSY), công suất (đang chạy / tối đa), model, số task, chi phí, lần cập nhật cuối và việc đang làm.
@@ -32,6 +32,7 @@ Sau đó **mở lại Claude Code**. Pane Swarm tự mở cạnh khung chat; n�
 Tuỳ chọn khác:
 - Chỉ áp dụng cho một repo: `node install.js --project /path/to/repo`. Phần log và pane vẫn cài ở mức user.
 - Lead luôn chạy Opus: cài đặt ghi `"model": "opus"` vào settings (file agent không ép được model của session). App desktop vẫn chạy model chọn ở khung chat (đã thấy Sonnet 5.5 dù settings ghi opus), nên chọn Opus ở đó.
+- Model 5.6: cài đặt ghi `ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-6` và `ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-6` vào `env` của settings, nên mọi chỗ dùng `opus`/`sonnet` (Lead, file agent, `model` khi giao việc) chạy bản 5.6 (alias sẵn của Claude Code có thể chậm một bản).
 - Không đặt Lead làm agent mặc định: `node install.js --no-default-lead`. Khi đó bạn chạy Lead bằng `claude --agent lead`.
 - Không cài pane và log: `node install.js --no-board`.
 - Mỗi lần bạn gửi prompt, mọi phiên (kể cả phiên cũ được resume, có từ trước khi cài swarm) đều được nhắc rằng nó là
@@ -61,10 +62,10 @@ duyệt, và hỏi trước các thao tác không đảo ngược được.
 
 | Vai | Model | Dùng cho |
 |---|---|---|
-| Lead | Opus 5.5 | tự làm việc nhỏ; điều phối, định tuyến, kiểm tra kết quả |
-| Coder 1 (`coder`) | Opus 5.5 | code khó: đồng thời, bảo mật, migration dữ liệu, thay đổi xuyên nhiều phần, chưa rõ nguyên nhân, hiệu năng; nhận việc leo thang từ Coder 2/3 |
-| Coder 2, 3 (`coder-lite`) | Sonnet 5.5 | code đơn giản, spec rõ: một phân hệ, nguyên nhân đã biết, khoảng ≤ 100 dòng |
-| Researcher, Reviewer, Tester, UX | Opus 5.5 cho việc khó; Sonnet cho việc đơn giản | nghiên cứu, review, kiểm chứng, UX |
+| Lead | Opus 5.6 | tự làm việc nhỏ; điều phối, định tuyến, kiểm tra kết quả |
+| Coder 1 (`coder`) | Opus 5.6 | code khó: đồng thời, bảo mật, migration dữ liệu, thay đổi xuyên nhiều phần, chưa rõ nguyên nhân, hiệu năng; nhận việc leo thang từ Coder 2/3 |
+| Coder 2, 3 (`coder-lite`) | Sonnet 5.6 | code đơn giản, spec rõ: một phân hệ, nguyên nhân đã biết, khoảng ≤ 100 dòng |
+| Researcher, Reviewer, Tester, UX | Opus 5.6 cho việc khó; Sonnet 5.6 cho việc đơn giản | nghiên cứu, review, kiểm chứng, UX |
 
 Quy tắc leo thang: Lead đếm số lần Tester FAIL theo từng lỗi (cùng kịch bản/nguyên nhân). Nếu việc của Coder 2/3 bị
 FAIL từ 3 lần trở lên cho cùng một lỗi, hoặc Coder 2/3 báo `blocked` vì việc quá khó, Lead chuyển việc sang Coder 1
@@ -239,7 +240,7 @@ Nên thêm vào CLAUDE.md của mỗi repo:
 
 ## Chi phí
 
-Chi phí được tính từ transcript của từng agent theo giá Opus 5.5: $4 input, $20 output, $0.2 đọc cache,
-$5 ghi cache 5 phút, $8 ghi cache 1 giờ (tính trên 1M token). Khi thử, tổng chi phí của Lead, Coder và Reviewer khớp
-đúng số Claude Code báo. Với model khác (Sonnet, Haiku), thêm giá vào `~/.claude/swarm/pricing.json`; khi chưa có giá,
+Chi phí được tính từ transcript của từng agent theo giá niêm yết (tính trên 1M token): Opus 5.6/5.5 $4 input, $20 output,
+$0.2 đọc cache, $5 ghi cache 5 phút, $8 ghi cache 1 giờ; Sonnet 5.6/5.5 $2, $10, $0.1, $2.5, $4. Khi thử, tổng chi phí của Lead, Coder và Reviewer khớp
+đúng số Claude Code báo. Với model khác (ví dụ Haiku), thêm giá vào `~/.claude/swarm/pricing.json`; khi chưa có giá,
 cột chi phí hiện `—`. Muốn đổi tên hoặc công suất các vị trí agent, sửa `ROSTER` trong `dashboard/lib.js` và trong `plugins/swarm-board/hooks/register.tsx`.
