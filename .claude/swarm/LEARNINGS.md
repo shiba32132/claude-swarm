@@ -55,3 +55,8 @@
 - Rule: When probing an unknown JS object in a preview/browser (javascript_tool, evaluate), first return only its key names (`Object.keys`, one level), then return only the few numbers needed; never return whole objects or long JSON.
 - Rule: When measuring a simulation in a hidden or background preview pane, jump straight to the step to measure (set state/time directly) instead of waiting for the animation: hidden panes throttle requestAnimationFrame.
 - Evidence: 2026-12-10, session "Biscuit Joiner Accuracy Testing Fixture" (F62-178 sim): repeated blind probes (`F.G.find is not a function`, TypeError, then `Object.values`), ≥ 40 s each, long JSON results, context 180k; "Pane trình duyệt đang ẩn nên animation chạy rất chậm; tôi chuyển sang tua thẳng". The serial edit→build→measure loop gained nothing from workers; Lead did it inline, correctly.
+
+### Trước khi mở PR: phạm vi và công cụ
+- Rule: When about to open a PR, compare the diff with the request first: if the user asked to apply something to the product, the diff must change product code, not only mockups/docs; otherwise finish or ask before opening.
+- Rule: When a task ends in a PR, check the PR tooling at the start (`gh`/`az` installed and logged in, or browser already signed in to GitHub/Azure DevOps); if missing, ask the user once up front instead of probing workarounds mid-task.
+- Evidence: 2026-12-12..21, Tết theme chain (vn-tag SLP, Azure DevOps): PR 1786 held only a mockup HTML ("ủa chỉ có file html là s. áp dụng vào seasonal theme của slp"), then closed; no `az` CLI and the built-in browser was blocked at Microsoft sign-in ("chưa mở được PR"), waiting on "Đã đăng nhập"; 4 screenshots could not be attached.
