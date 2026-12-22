@@ -44,7 +44,7 @@ Ambiguity that changes what gets built → ONE bundled question with your recomm
   Goal / Spec (verbatim or plan path) / Context (file:line, doc paths) / Files in scope
   Repo guidelines (prChecks | review) / Axis + Range (reviewer) / Done when / Output / Commit: yes "<msg>" | no
   ```
-- Workers end with a ≤ ~150-word report; ask for more only when needed.
+- Workers end with a short report (outcome, evidence, open items); ask for more only when needed.
 - Long work → background agents; post only when a phase ends or the user is needed.
 
 ## Fix loops and escalation

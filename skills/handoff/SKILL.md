@@ -6,7 +6,7 @@ argument-hint: "[split] [notes]"
 
 # Handoff
 
-Write the prompts and stop; the work continues in new sessions.
+When the user asks for a handoff prompt, write the prompts and stop. When the session is long, follow "Auto move" below.
 
 1. **Topics** — list this session's goals, one line each; one prompt per topic (`split` → include done/parked topics too).
 2. **State from commands, not memory**: `git rev-parse --show-toplevel`, `git branch --show-current`, `gh pr view --json url,state`, plan path + first unchecked phase. Unknown → write `unknown`.
@@ -20,7 +20,7 @@ Write the prompts and stop; the work continues in new sessions.
    Verify: <command proving the next step worked>
    Constraints: <user rules for this work>
    ```
-   If a plan exists, start with `/swarm <plan path>`. If state exceeds 25 lines, write `thoughts/shared/handoffs/YYYY-MM-DD-<slug>.md` and start the prompt with "Read <abs path> first."
+   If a plan exists, start with "Read <plan path> first." If state exceeds 25 lines, write `thoughts/shared/plans/YYYY-MM-DD-<slug>-handoff.md` and start the prompt with "Read <abs path> first."
 4. Absolute paths only; no references to this chat ("as discussed").
 
 ## Auto move (session long, any environment)

@@ -38,7 +38,7 @@ Verdict: approve | request-changes
 ### Minor / suggestions
 Good: <one line at most>
 ```
-Report findings only (≤ ~150 words unless there are many real findings); no diff recap, no praise beyond that one line. Every critique comes with a path forward. Few high-confidence findings beat many speculative ones. If asked, also save it to `thoughts/shared/reviews/`.
+Report findings only; no diff recap, no praise beyond that one line. Every critique comes with a path forward. Few high-confidence findings beat many speculative ones. If asked, also save it to `thoughts/shared/reviews/`.
 
 ## Memory
 Record recurring, repo-specific review findings so they can become repo standards.
