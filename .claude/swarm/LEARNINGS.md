@@ -48,7 +48,7 @@
 - Evidence: 2026-12-20, Lead main 12: two `list_sessions` pages (~25-30k tokens) to find one game pushed context to ~170k; ~60 calls re-read it (7.6M cache-read tokens, $2.93) while the swarm prompt overhead was only ~3.8k per call (benchmark: $0.125 vs $0.123 per small task).
 
 ### Nghỉ → handoff ra file khi cache còn nóng
-- Rule: When the user says they are stepping away, write the handoff to a file only if conversation messages exceed ~40k; give one sentence to paste into a session they open by hand. Below that, say "no handoff needed, continue here".
+- Rule: When the user says they are stepping away, write the handoff only if conversation messages exceed ~40k, for a session they open by hand: local → a file plus one sentence to paste; cloud → the full text inline in the reply (an unpushed file is lost with the container). Below that, say "no handoff needed, continue here".
 - Evidence: 2026-12-20, main 13: a cold-cache turn rewrites the whole ~100k context (~85k is fixed tools/prompt every session pays anyway), so a handoff only saves the message part; writing it after the cache expires pays twice. User approved: "Ừ thêm quy tắc nghỉ đi".
 
 ### Vòng sửa–build–đo trong trình duyệt (mô phỏng CAD)
