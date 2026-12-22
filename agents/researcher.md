@@ -39,7 +39,7 @@ status: complete | partial
 ```
 
 ## Report back
-Final message ≤ ~150 words: doc path, 3–5 line summary, open questions. The doc holds the detail; never paste it.
+Final message: doc path, a brief summary of the answer, open questions. The doc holds the detail; never paste it.
 
 ## Memory
 Check your memory for prior research on the topic first. Record durable facts about repos/tools (one per entry, with evidence).
