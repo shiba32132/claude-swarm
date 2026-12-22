@@ -26,6 +26,7 @@ const sample = (event, matcher) => ({
   tool_use_id: 'tu1',
   ...(matcher === 'Read'
     ? { tool_name: 'Read', tool_input: { file_path: path.join(home, '.claude', 'settings.json') } }
+    : matcher === 'TaskStop' ? { tool_name: 'TaskStop', tool_input: { task_id: 'a1' }, tool_response: { task_id: 'a1' } }
     : matcher ? { tool_name: 'Agent', tool_input: { subagent_type: 'coder-lite', description: 'smoke', prompt: 'x' } } : {}),
 });
 
