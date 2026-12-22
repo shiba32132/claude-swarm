@@ -432,7 +432,7 @@ function buildState(events = allEvents(Date.now(), STATE_TAIL_BYTES), now = Date
     } else if (e.ev === 'agent_stop') {
       const t = byAgentId.get(e.aid);
       if (t) {
-        setStatus(t, workerStatus(e.last));
+        setStatus(t, e.killed ? 'interrupted' : workerStatus(e.last));
         Object.assign(t, { end: e.ts, cost: e.cost, tokens: e.tokens, model: e.model, result: e.last });
         if (e.model) lastModel.set(t.type, e.model);
         lastSeen.set(t.agent, e.ts);
