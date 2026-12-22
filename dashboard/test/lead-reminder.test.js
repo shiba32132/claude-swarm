@@ -192,6 +192,7 @@ test('install.js run twice gives identical settings and installs the files', () 
   for (const ev of ['SessionStart', 'Stop', 'SubagentStart', 'SubagentStop', 'SessionEnd']) assert.equal(s.hooks[ev].length, 1, ev);
   assert.deepEqual(s.hooks.PreToolUse.map((g) => g.matcher), ['Agent|Task', 'Read']);
   assert.deepEqual(s.hooks.PermissionDenied.map((g) => g.matcher), ['Agent|Task']); // frees the slot of a denied dispatch
+  assert.deepEqual(s.hooks.PostToolUse.map((g) => g.matcher), ['TaskStop']); // frees the slot of a stopped agent
   for (const g of Object.values(s.hooks).flat()) for (const h of g.hooks) assert.ok(!h.command.includes('\\'), h.command);
   for (const f of ['agents/lead.md', 'skills', 'swarm/app/hook.js', 'swarm/app/server.js', 'swarm/marketplace/.claude-plugin/marketplace.json', 'CLAUDE.md']) {
     assert.ok(fs.existsSync(path.join(home, '.claude', f)), f);
@@ -220,7 +221,7 @@ test('install.js on win32 pins the absolute node path, unquoted (cmd /c strips q
     const all = Object.values(s.hooks).flatMap((g) => g.flatMap((x) => x.hooks.map((h) => h.command)));
     const mine = all.filter((c) => /swarm\/app\//.test(c));
     assert.ok(mine.length >= 2 && mine.every((c) => c.startsWith(`${process.execPath.split(path.sep).join('/')} `) && !c.includes('"')), mine.join('\n'));
-    assert.equal(mine.length, 11); // same hook count as a plain-node install: no duplicates
+    assert.equal(mine.length, 12); // same hook count as a plain-node install: no duplicates
     assert.equal(s.hooks.UserPromptSubmit.flatMap((g) => g.hooks).length, 2);
   } finally { install.env = {}; }
 });
@@ -239,7 +240,7 @@ for (const [nodeSub, homeSub] of [['Program Files (x86)', 'my home'], ['Program 
     try {
       const s = install(home);
       const mine = Object.values(s.hooks).flatMap((g) => g.flatMap((x) => x.hooks.map((h) => h.command))).filter((c) => /swarm\/app\//.test(c));
-      assert.equal(mine.length, 11);
+      assert.equal(mine.length, 12);
       const b = base.split(path.sep).join('/');
       const esc = (t) => t.replace(/[.()]/g, '\\$&');
       const nodeQ = esc(nodeSub === 'nodejs' ? 'nodejs' : 'Program" "Files" ("x86")"');

@@ -264,6 +264,24 @@ async function remoteAdmit(ev, cfg) {
   }
 }
 
+// SubagentStop does not fire for an agent stopped by TaskStop or by the user: log the stop it never got, else
+// it holds its slot until STALE_MS. Called from both signs of it: PostToolUse of TaskStop (at once, so a retry in
+// the same turn finds the slot free) and the killed task-notification (a prompt; the only sign of a user's stop).
+function logKilled(aid, base) {
+  const e = lib.readEvents(lib.QUEUE_TAIL_BYTES).filter((x) => x.aid === aid && (x.ev === 'agent_start' || x.ev === 'agent_stop')).pop();
+  if (!e || e.ev !== 'agent_start') return; // not an agent (a background command), or its stop is already logged
+  const u = e.tp ? lib.usageFromTranscript(e.tp) : null;
+  lib.append({ ev: 'agent_stop', ...base, aid, type: e.type, killed: true, last: 'Stopped before it finished',
+    cost: u && u.priced ? u.cost : null, tokens: u, model: u && u.model });
+}
+
+function killedIds(prompt) {
+  if (!/^\s*<task-notification>/.test(prompt)) return [];
+  return [...prompt.matchAll(/<task-notification>[\s\S]*?<\/task-notification>/g)]
+    .filter(([block]) => /<status>killed<\/status>/.test(block))
+    .map(([block]) => (/<task-id>([^<]+)<\/task-id>/.exec(block) || [])[1]).filter(Boolean);
+}
+
 async function handle(h, remote = lib.remoteConfig()) {
   const sid = h.session_id;
   const base = { sid, cwd: h.cwd };
@@ -283,6 +301,7 @@ async function handle(h, remote = lib.remoteConfig()) {
       // A subagent's hand-back arrives as a prompt too: not a new Lead turn (it would fake Lead tasks and
       // make a queued call of this session look cancelled, i.e. run without a slot).
       if (/^\s*<agent-message from=/.test(String(h.prompt || ''))) break;
+      for (const aid of killedIds(String(h.prompt || ''))) logKilled(aid, base);
       const ts = Date.now();
       fs.mkdirSync(lib.STATE_DIR, { recursive: true });
       fs.writeFileSync(stateFile(sid), JSON.stringify({ start: ts }));
@@ -313,6 +332,11 @@ async function handle(h, remote = lib.remoteConfig()) {
       if (h.tool_name !== 'Agent' && h.tool_name !== 'Task') break;
       const i = h.tool_input || {};
       lib.append({ ev: 'denied', ...base, tuid: h.tool_use_id, type: i.subagent_type || 'general-purpose' });
+      break;
+    }
+    case 'PostToolUse': {
+      const aid = h.tool_name === 'TaskStop' && ((h.tool_response || {}).task_id || (h.tool_input || {}).task_id);
+      if (aid) logKilled(aid, base);
       break;
     }
     case 'SubagentStart':

@@ -140,6 +140,14 @@ test('markStuck(): a running agent silent for stuckMs is marked, as dashboard/li
   expect(markStuck(marked, NOW, new Map([['/t/old.jsonl', NOW]]), 2700e3)[0]!.stuck).toBeUndefined()
 })
 
+test('build(): an agent stopped before it finished (killed) is interrupted, as dashboard/lib.js', async () => {
+  const { tasks } = build([
+    { ts: NOW - 5e4, ev: 'agent_start', sid: 's', aid: 'k', type: 'tester' },
+    { ts: NOW - 1e4, ev: 'agent_stop', sid: 's', aid: 'k', type: 'tester', killed: true, last: 'Stopped before it finished' },
+  ], NOW)
+  expect(tasks.map(t => [t.id, t.status, t.end])).toEqual([['k', 'interrupted', NOW - 1e4]])
+})
+
 const STUCK_TP = '/home/me/.claude/projects/p/s1/subagents/agent-a9.jsonl'
 const STUCK_LOG = JSON.stringify({ ts: NOW - 4000e3, ev: 'agent_start', sid: 's1', cwd: '/w/demo', aid: 'a9', type: 'tester', tp: STUCK_TP }) + '\n'
 test('the pane and the band mark a stuck agent; it still shows running in its slot', async ($, on) => {

@@ -183,7 +183,7 @@ export function build(events: Ev[], now: number, maxWaitMs = DEFAULT_MAX_WAIT_S 
     } else if (e.ev === 'agent_stop') {
       const t = byAid.get(e.aid)
       if (t) {
-        Object.assign(t, { status: workerStatus(e.last), end: e.ts, cost: e.cost ?? null, model: e.model ?? null, result: e.last, tokens: e.tokens })
+        Object.assign(t, { status: e.killed ? 'interrupted' : workerStatus(e.last), end: e.ts, cost: e.cost ?? null, model: e.model ?? null, result: e.last, tokens: e.tokens })
         if (e.model) lastModel.set(t.type, e.model)
         lastSeen.set(t.agent, e.ts)
       }

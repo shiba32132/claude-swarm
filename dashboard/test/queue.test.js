@@ -247,6 +247,40 @@ test('PermissionDenied on an Agent call logs `denied`, which frees the slot its 
   assert.equal(lib.queueState('coder', lib.parseEvents(fs.readFileSync(eventsFile(h), 'utf8'))).busy, 0);
 });
 
+test('a killed task-notification logs the agent_stop SubagentStop never sent, which frees the slot', () => {
+  const h = home();
+  write(h, { ev: 'agent_start', sid: 's1', aid: 'k1', type: 'tester' }, { ev: 'agent_start', sid: 's1', aid: 'c1', type: 'coder' });
+  const note = (id, status) => `<task-notification>\n<task-id>${id}</task-id>\n<status>${status}</status>\n</task-notification>`;
+  const run = (prompt) => execFileSync(process.execPath, [HOOK], {
+    input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd: '/w', prompt }),
+    env: { ...process.env, SWARM_HOME: h, SWARM_DASH_AUTOSTART: '0' } });
+  const stops = () => events(h).filter((e) => e.ev === 'agent_stop').map((e) => [e.aid, e.type]);
+  run(note('c1', 'completed')); // SubagentStop logs this one
+  run(note('bash1', 'killed')); // a background command, not an agent
+  run(`why? ${note('c1', 'killed')}`); // quoted by the user
+  assert.deepEqual(stops(), []);
+  run(`${note('c1', 'completed')}\n${note('k1', 'killed')}`);
+  run(note('k1', 'killed')); // already stopped
+  assert.deepEqual(stops(), [['k1', 'tester']]);
+  const lib = require(LIB);
+  const evs = lib.parseEvents(fs.readFileSync(eventsFile(h), 'utf8'));
+  assert.equal(lib.queueState('tester', evs).busy, 0);
+  assert.equal(lib.queueState('coder', evs).busy, 1);
+  assert.equal(lib.buildState(evs).tasks.find((t) => t.id === 'k1').status, 'interrupted');
+});
+
+test('PostToolUse of TaskStop frees the slot at once; the notification that follows adds no second stop', () => {
+  const h = home();
+  write(h, { ev: 'agent_start', sid: 's1', aid: 'k1', type: 'tester' });
+  const run = (input) => execFileSync(process.execPath, [HOOK], { input: JSON.stringify({ session_id: 's1', cwd: '/w', ...input }),
+    env: { ...process.env, SWARM_HOME: h, SWARM_DASH_AUTOSTART: '0' } });
+  run({ hook_event_name: 'PostToolUse', tool_name: 'TaskStop', tool_input: { task_id: 'k1' }, tool_response: { task_id: 'k1', task_type: 'local_agent' } });
+  const lib = require(LIB);
+  assert.equal(lib.queueState('tester', lib.parseEvents(fs.readFileSync(eventsFile(h), 'utf8'))).busy, 0);
+  run({ hook_event_name: 'UserPromptSubmit', prompt: '<task-notification>\n<task-id>k1</task-id>\n<status>killed</status>\n</task-notification>' });
+  assert.equal(events(h).filter((e) => e.ev === 'agent_stop').length, 1);
+});
+
 // No cpid (Windows when the PowerShell walk fails): a silent agent still holds its slot; the deny names it.
 test('no cpid + old transcript: the slot stays held; the deny names the agent and how to stop it', async () => {
   const h = home();
