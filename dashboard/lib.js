@@ -29,9 +29,12 @@ const DEFAULT_ROSTER = [
   { type: 'ux', slots: ['UX'], capacity: 1, icon: '◎', color: '#10b981' },
 ];
 
-// USD per 1M tokens (cacheWrite = 5-minute cache writes, cacheWrite1h = 1-hour cache writes, 2x input). Opus 5.5 list prices as shown in the agent-swarm dashboard; add others in pricing.json.
+// USD per 1M tokens (cacheWrite = 5-minute cache writes, cacheWrite1h = 1-hour cache writes, 2x input). List prices; add others in pricing.json.
 const DEFAULT_PRICING = {
+  'claude-opus-5-6': { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, cacheWrite1h: 8 },
   'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, cacheWrite1h: 8 },
+  'claude-sonnet-5-6': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheWrite1h: 4 },
+  'claude-sonnet-5-5': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheWrite1h: 4 },
 };
 
 function readJson(file, fallback) {
